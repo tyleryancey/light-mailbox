@@ -11,11 +11,11 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M3, session and sync. Branch `m3/session`.
-- **Done:** M0 to M2. In M3: `imap/Session` signs in, opens INBOX, lists, fetches, moves and flags; `sync/` has the
-  rules for when to check, what is older, queued changes, and the four flows that connect; `account/` reads a
-  scanned code and cleans what is typed.
-- **Next:** merge M3 (reviewed, fixes in), then Checkpoint 1. No Android code before the author has seen it.
+- **Now:** Checkpoint 1. The engine is complete (M0 to M3); the author reviews it before any Android code.
+- **Done:** `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends queued changes, all on a plain
+  JVM. There is no storage and no screen yet: the tool still shows the scaffold's.
+- **Next:** M4, storage: Room, the Keystore, the repository. It must refuse to take back a change that a running
+  session has already picked up, and clear the last check time when a result says `reset`.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.
@@ -110,7 +110,7 @@ mailbox but INBOX.
 - [x] **M1 Reader and dialer.** *G1:* each reading rule has passing tests; the dialer refuses a trusted
   certificate for the wrong name, and its own name check refuses on its own.
 - [x] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
-- [ ] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
+- [x] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
 - [ ] **Checkpoint 1. Stop.** The author reviews before any Android code.
 - [ ] **M4 Data.** *G4:* Keystore round trip, TLS control and character-set table pass on the phone.
 - [ ] **M5 Screens.**
