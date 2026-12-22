@@ -42,14 +42,11 @@ sealed interface Shown {
     data class Here(val message: MessageState, val text: String?) : Shown
 }
 
-class MessageViewModel(private val mail: MailRepository, private val id: Long, uid: Long) : LightViewModel<Unit>() {
+/** [uidValidity] says which mailbox [uid] is a number of: the one of the list this was opened from. */
+class MessageViewModel(private val mail: MailRepository, private val id: Long, private val uidValidity: Long?, uid: Long) : LightViewModel<Unit>() {
     private val uid = MutableStateFlow(uid)
 
-    /** The mailbox that [uid] is a number of: the one of the list this was opened from. */
-    private var uidValidity: Long? = null
-
     val state: StateFlow<Shown?> = combine(mail.mailboxes.mapNotNull { all -> all.find { it.account.id == id } }, this.uid) { box, uid ->
-        if (uidValidity == null) uidValidity = box.account.uidValidity
         val message = messageState(box, uid, ZoneId.systemDefault(), Instant.now()).takeIf { box.account.uidValidity == uidValidity }
         if (message == null) Shown.Gone else Shown.Here(message, if (message.hasText) mail.text(id, uid) else null)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -65,9 +62,9 @@ class MessageViewModel(private val mail: MailRepository, private val id: Long, u
     }
 }
 
-class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, private val uid: Long) : LightScreen<Unit, MessageViewModel>(sealedActivity) {
+class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, private val uidValidity: Long?, private val uid: Long) : LightScreen<Unit, MessageViewModel>(sealedActivity) {
     override val viewModelClass: Class<MessageViewModel> get() = MessageViewModel::class.java
-    override fun createViewModel() = MessageViewModel(openMail(lightContext), id, uid)
+    override fun createViewModel() = MessageViewModel(openMail(lightContext), id, uidValidity, uid)
 
     @Composable
     override fun Content() {

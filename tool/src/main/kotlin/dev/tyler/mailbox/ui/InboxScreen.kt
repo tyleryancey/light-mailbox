@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -76,6 +77,9 @@ class InboxScreen(sealedActivity: SealedLightActivity, private val id: Long) : L
     override val viewModelClass: Class<InboxViewModel> get() = InboxViewModel::class.java
     override fun createViewModel() = InboxViewModel(openMail(lightContext), id)
 
+    /** Kept here, since what is only remembered in the content is gone after a message was opened. */
+    private val place = LazyListState()
+
     @Composable
     override fun Content() {
         val current by viewModel.state.collectAsState()
@@ -88,8 +92,8 @@ class InboxScreen(sealedActivity: SealedLightActivity, private val id: Long) : L
             // The SDK leaves room at the edge only for its scroll bar, which a short list does not have.
             val room = LightGrid.HEIGHT - TOP_BAR - if (state?.undo != null) BOTTOM_BAR else 0f
             val margin = if (state != null && (state.rows.size + 1) * ROW_HEIGHT <= room) Modifier.padding(end = 1f.gridUnitsAsDp()) else Modifier
-            if (state != null) LightLazyScrollView(margin.fillMaxSize(), uniformItemHeightGridUnits = ROW_HEIGHT) {
-                items(state.rows, key = { it.uid }) { row -> MessageLine(row) { navigateTo({ MessageScreen(it, id, row.uid) }) } }
+            if (state != null) LightLazyScrollView(margin.fillMaxSize(), listState = place, uniformItemHeightGridUnits = ROW_HEIGHT) {
+                items(state.rows, key = { it.uid }) { row -> MessageLine(row) { navigateTo({ MessageScreen(it, id, state.uidValidity, row.uid) }) } }
                 item { Ending(state.end, state.more, viewModel::loadMore) }
             }
         }

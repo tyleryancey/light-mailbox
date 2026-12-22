@@ -53,6 +53,9 @@ Phone III (Android 14) in December 2026.
   camera permission screen (device check, M4).
 - `editText` without a keyboard app gives its result just before it closes, and then closes the topmost screen. A screen
   opened from the result itself is closed at once, so `HowScreen` waits until it is back (seen on the phone, M5).
+- `editText` keeps its text in `rememberTextFieldState`, which Android saves with the activity, in plain form. The app
+  password is therefore typed in the tool's own `PasswordScreen`, on the SDK's `LightTextInputEditor`.
+- What a screen only remembers in its content is gone once another screen was on top. `InboxScreen` holds its own place.
 - `LightIcons.CIRCLE` is a ring, not a dot. A bar item that shares the bar with one other has room for about nine capitals.
 - No SDK call tells whether the phone's clock is set to 12 or 24 hours, so times are on 12.
 - Gmail's greeting carries no capability list and iCloud's does. Gmail advertises `MOVE`; iCloud does

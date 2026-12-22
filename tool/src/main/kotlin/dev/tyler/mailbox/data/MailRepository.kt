@@ -19,6 +19,7 @@ import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.dueOps
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
@@ -43,7 +44,7 @@ sealed interface AddResult {
     class Added(val id: Long) : AddResult
     data object AlreadyHere : AddResult
 
-    /** The phone would not encrypt the password, so nothing was stored. */
+    /** The phone would not encrypt or store the password. */
     data object NotStored : AddResult
     class Failed(val problem: Problem, val words: String?) : AddResult
 }
@@ -137,7 +138,14 @@ class MailRepository(
                     } catch (e: SecretStore.Unavailable) {
                         return AddResult.NotStored
                     }
-                    keep(outcome.value, secret)
+                    try {
+                        keep(outcome.value, secret)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The database would not take it: a full disk, say.
+                        AddResult.NotStored
+                    }
                 }
                 is Outcome.Failed -> problem(outcome.trouble).let { (problem, words) -> AddResult.Failed(problem, words) }
                 Outcome.NothingToDo -> AddResult.NotStored

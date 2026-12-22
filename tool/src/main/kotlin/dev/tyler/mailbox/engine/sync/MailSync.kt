@@ -200,7 +200,8 @@ class MailSync(
             return when {
                 plan == null || (choice != null && bytes == null) -> MessageBody(BodyState.UNREADABLE, "", cut = false, attachments)
                 choice == null -> MessageBody(BodyState.NONE, "", cut = false, attachments)
-                else -> messageText(bytes!!, choice).let { MessageBody(BodyState.READY, it.text, it.cut, attachments) }
+                // A page of nothing but pictures, or a message that is all subject.
+                else -> messageText(bytes!!, choice).let { if (it.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, attachments) else MessageBody(BodyState.READY, it.text, it.cut, attachments) }
             }
         }
 

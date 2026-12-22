@@ -1,7 +1,9 @@
 package dev.tyler.mailbox.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -16,13 +18,16 @@ import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
+import com.thelightphone.sdk.rememberKeyboardOptions
 import com.thelightphone.sdk.textentry.LightTextEditResult
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightText
+import com.thelightphone.sdk.ui.LightTextInputEditor
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
+import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.tyler.mailbox.data.Account
@@ -83,9 +88,8 @@ class HowScreen(sealedActivity: SealedLightActivity, private val provider: Provi
         }
     }
 
-    private fun typePassword() = editText("App password", "", password = true, autoCapitalize = false, submitLabel = "SIGN IN") { result ->
-        if (result !is LightTextEditResult.Submitted) return@editText
-        val password = cleanPassword(result.text)
+    private fun typePassword() = navigateTo(::PasswordScreen) { text ->
+        val password = cleanPassword(text)
         if (password == null) refusal = "That can’t be an app password." else next = { signIn(AccountCode(provider, cleanAddress(address) ?: address, password)) }
     }
 
@@ -99,6 +103,26 @@ class HowScreen(sealedActivity: SealedLightActivity, private val provider: Provi
     }
 
     private fun signIn(code: AccountCode) = navigateTo({ SignInScreen(it, code, account?.id) }) { goBack(Unit) }
+}
+
+/**
+ * What was typed. The SDK's [editText] would do, but it keeps its text in the state that Android saves for the activity,
+ * in plain form and outside this process. Here the text goes no further than the screen.
+ */
+class PasswordScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<String>(sealedActivity) {
+    @Composable
+    override fun Content() {
+        val colors by LightThemeController.colors.collectAsState()
+        val state = remember { TextFieldState() }
+        val options = rememberKeyboardOptions()
+        LightTheme(colors = colors) {
+            LightTextInputEditor(
+                title = "App password", state = state, onSubmit = { goBack(it.toString()) }, onBack = { goBack() },
+                keyboardOptionsFlow = options, modifier = Modifier.background(LightThemeTokens.colors.background),
+                submitLabel = "SIGN IN", autoCapitalize = false, password = true,
+            )
+        }
+    }
 }
 
 /** Gives the text of the first code it sees, whatever it is. */

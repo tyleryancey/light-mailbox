@@ -56,10 +56,9 @@ open class MailRepositoryTest {
     }
 
     /** Each dial takes the next server. A test that dials once too often fails with "no connection". */
-    private inner class World(private val io: CoroutineContext = EmptyCoroutineContext) {
+    private inner class World(private val io: CoroutineContext = EmptyCoroutineContext, val store: MailStore = newStore()) {
         val clock = Now()
         val key = Key()
-        val store = newStore()
         val servers = ArrayDeque<() -> Connection>()
         val dialled = ArrayList<Provider>()
         val timers = ArrayList<Pair<Long, CompletableDeferred<Unit>>>()
@@ -162,6 +161,24 @@ open class MailRepositoryTest {
         assertIs<AddResult.Added>(repository.changePassword(id, password), "taken")
         assertNull(box(id).account.problem, "mended")
         assertEquals(password, SecretStore(key).open(store.secret(id)!!), "stored")
+    }
+
+    /** A full disk, say. A sign-in runs in its screen's scope, where nothing else would catch it. */
+    @Test
+    fun aStoreThatFailsIsSaidAndNotThrown() = runBlocking<Unit> {
+        val real = newStore()
+        val full = object : MailStore by real {
+            override suspend fun add(account: Account, secret: ByteArray): Long? = throw IllegalStateException("disk full")
+            override suspend fun setSecret(id: Long, secret: ByteArray) = throw IllegalStateException("disk full")
+        }
+        World(store = full).run {
+            fun lets() = next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All").leaves())
+            lets()
+            assertIs<AddResult.NotStored>(repository.add(Provider.GMAIL, "user@example.com", password), "a new account")
+            val id = real.add(Account(provider = Provider.GMAIL, address = "user@example.com", loginName = null, archive = null, trash = null, canArchive = false, canTrash = false), byteArrayOf(1))!!
+            lets()
+            assertIs<AddResult.NotStored>(repository.changePassword(id, password), "a new password")
+        }
     }
 
     @Test
@@ -279,6 +296,16 @@ open class MailRepositoryTest {
         repository.check()
         assertEquals(2, dialled.size, "the sign-in and one check")
         assertNull(repository.checking.value, "over")
+    }
+
+    @Test
+    fun itSaysWhichAccountIsConnected() = world {
+        val id = account()
+        val server = gmail().opens(0).leaves()
+        servers.add { assertEquals(id, repository.connectedTo.value, "during"); server.connection() }
+        repository.check()
+        assertEquals(2, dialled.size, "it was looked at")
+        assertNull(repository.connectedTo.value, "and after")
     }
 
     @Test

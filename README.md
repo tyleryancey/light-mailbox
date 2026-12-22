@@ -4,7 +4,7 @@ TODO: one paragraph, in your own words — what this tool does and who it's for.
 
 ## Screenshots
 
-None yet; there are no screens to show.
+None yet.
 
 ## Install (sideload)
 
@@ -12,7 +12,7 @@ There is no release yet.
 
 ## LP3 / LightOS compatibility
 
-This tool has not yet run on a device or an emulator. It is under construction: the mail engine is being written and tested on a desktop JVM first, and the screens come after it. Tool ID: `dev.tyler.mailbox`. SDK: v0.4.7.
+Under construction. Every screen has run on a Light Phone III, but only with invented mail from a stand-in server; the tool has not yet read a real account on the phone. Tool ID: `dev.tyler.mailbox`. SDK: v0.4.7.
 
 ## Build from source
 

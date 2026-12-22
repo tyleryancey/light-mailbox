@@ -1,7 +1,7 @@
 # Mailbox
 
-**Draft.** This is the case for the finished design. The tool is under construction and has not run on a
-device; until it has, read each line below as what the tool is being built to do.
+**Draft.** This is the case for the finished design. The tool is under construction. Its screens
+have run on a Light Phone III with invented mail; it has not yet read a real account there.
 
 ## Why this is a clean tool to vet
 

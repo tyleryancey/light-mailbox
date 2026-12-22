@@ -5,7 +5,6 @@ import dev.tyler.mailbox.data.Checking
 import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Problem
-import dev.tyler.mailbox.data.dueNow
 import dev.tyler.mailbox.data.nextCheckAt
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.mime.shownTime
@@ -64,7 +63,7 @@ fun homeState(boxes: List<Mailbox>, checking: Checking?, sending: Long?, now: In
         },
         button = when {
             checking != null || boxes.isEmpty() -> null
-            boxes.dueNow(now).isNotEmpty() || next == null -> HomeButton("CHECK", true)
+            next == null -> HomeButton("CHECK", true)
             else -> HomeButton("CHECK AT ${next.format("h:mm", zone)}", false)
         },
         changesAt = next,
@@ -100,6 +99,8 @@ enum class LoadMore { OFFERED, RUNNING }
 
 /** [end] closes the list, and [more] is what follows it. At [changesAt] the offer to undo is over. */
 data class InboxState(
+    /** The mailbox that the rows' numbers belong to. */
+    val uidValidity: Long?,
     val title: String,
     val detail: String,
     val rows: List<InboxRow>,
@@ -119,6 +120,7 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
         else -> LoadMore.OFFERED
     }
     return InboxState(
+        account.uidValidity,
         title = account.address,
         detail = when {
             checking?.current == account.id -> CHECKING
@@ -128,7 +130,7 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
         rows = rows.map {
             InboxRow(
                 it.uid,
-                sender = if (it.readable) it.sender.ifEmpty { NO_SENDER } else "This message couldn’t be read.",
+                sender = if (it.readable) it.sender.ifEmpty { NO_SENDER } else UNREADABLE_ROW,
                 subject = if (it.readable) it.subject.ifEmpty { NO_SUBJECT } else "",
                 time = it.receivedAt?.let { at -> shownTime(at, now, zone) }.orEmpty(),
                 unread = !it.seen, flagged = it.flagged,
@@ -139,8 +141,9 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
             more != null -> "That’s the newest ${rows.size}."
             rows.isNotEmpty() && account.isEnd -> "That’s everything in the inbox."
             rows.isNotEmpty() -> "That’s the newest ${rows.size}. Older mail is on a computer."
-            account.lastCheckedAt != null && account.isEnd -> "Nothing in the inbox."
-            else -> ""
+            account.lastCheckedAt == null -> ""
+            account.isEnd -> "Nothing in the inbox."
+            else -> "Nothing left here. Older mail comes with the next check."
         },
         more = more,
         undo = held?.let { Undo(it.uid, if (it.change == Change.ARCHIVE) "UNDO ARCHIVE" else "UNDO TRASH") },
@@ -173,8 +176,8 @@ fun messageState(box: Mailbox, uid: Long, zone: ZoneId, now: Instant): MessageSt
     val message = rows.getOrNull(at) ?: return null
     return MessageState(
         uid,
-        sender = message.sender.ifEmpty { NO_SENDER },
-        subject = message.subject.ifEmpty { NO_SUBJECT },
+        sender = if (message.readable) message.sender.ifEmpty { NO_SENDER } else "",
+        subject = if (message.readable) message.subject.ifEmpty { NO_SUBJECT } else UNREADABLE_ROW,
         address = message.address,
         time = message.receivedAt?.let {
             when {
@@ -208,7 +211,10 @@ fun sentence(result: AddResult): String? = when (result) {
     is AddResult.Failed -> sentence(result.problem, result.words)
 }
 
-/** Whether the same address and password may do better a second time. Repeating a refused one can lock an account. */
+/**
+ * Whether the same address and password may do better a second time. Repeating a refused password can lock an account.
+ * A server that gives another reason, such as terms to accept on the web, may well take the same one afterwards.
+ */
 fun canRepeat(result: AddResult): Boolean = when (result) {
     is AddResult.Failed -> result.problem != Problem.PASSWORD_REFUSED
     AddResult.NotStored -> true
@@ -235,3 +241,4 @@ private const val CHECKING = "Checking…"
 private const val NOT_CHECKED = "Not checked yet"
 private const val NO_SENDER = "No sender"
 private const val NO_SUBJECT = "No subject"
+private const val UNREADABLE_ROW = "This message couldn’t be read."

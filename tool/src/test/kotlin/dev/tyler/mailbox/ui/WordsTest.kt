@@ -52,6 +52,10 @@ class WordsTest {
         assertEquals(listOf("1 unread", "Checking\u2026", "Next"), state.rows.map { it.line }, "done, now, next")
         assertEquals(listOf(true, true, false), state.rows.map { it.bright }, "the one waiting is quiet")
         assertNull(state.button, "it cannot be started twice")
+        val failed = box(account(problem = Problem.NO_CONNECTION))
+        assertEquals("Checking\u2026" to null, row(failed, Checking(1, emptyList())).run { line to note }, "what went wrong last time is over")
+        assertEquals("Next" to null, row(failed, Checking(2, listOf(1))).run { line to note }, "or soon will be")
+        assertNull(row(box(account(refused = true)), Checking(2, listOf(1))).note, "and one that waits its turn says only that")
     }
 
     @Test
@@ -82,6 +86,7 @@ class WordsTest {
         assertEquals("1 change is waiting for a connection.", row(waiting).note, "one")
         assertEquals("2 changes are waiting for a connection.", row(waiting.copy(queue = waiting.queue + op(2, Change.FLAG))).note, "two")
         assertNull(home(waiting, sending = 1).rows.single().note, "not while they are being sent")
+        assertEquals("1 change is waiting for a connection.", home(waiting, sending = 2).rows.single().note, "another account's session does not take them along")
         assertNull(row(box(queue = listOf(op(3, Change.ARCHIVE)))).note, "a held move waits for its eight seconds, not for a connection")
         assertEquals("The server refused that change. The message is as it was.", row(box(account(refused = true))).note, "refused")
         assertEquals("Storage is nearly full", row(box(account(words = "Storage is nearly full"))).note, "a notice from the server")
@@ -94,6 +99,7 @@ class WordsTest {
         assertNull(sentence(AddResult.Added(1)), "it worked")
         assertEquals("That account is already here." to false, AddResult.AlreadyHere.let { sentence(it) to canRepeat(it) }, "twice")
         assertEquals("The app password was refused." to false, AddResult.Failed(Problem.PASSWORD_REFUSED, null).let { sentence(it) to canRepeat(it) }, "refused: not again with the same one")
+        assertEquals("Sign in on the web first" to true, AddResult.Failed(Problem.SAID, "Sign in on the web first").let { sentence(it) to canRepeat(it) }, "once that is done, the same password works")
         assertEquals("No connection." to true, AddResult.Failed(Problem.NO_CONNECTION, null).let { sentence(it) to canRepeat(it) }, "no network")
         assertEquals("The phone couldn\u2019t keep the password. Nothing was saved." to true, AddResult.NotStored.let { sentence(it) to canRepeat(it) }, "no key store")
     }
@@ -107,6 +113,7 @@ class WordsTest {
         val box = box(messages = listOf(message(9, seen = false, flagged = true), message(8, at = checkedAt.minusSeconds(86_400)), message(7, at = Instant.parse("2026-12-05T08:00:00Z")), message(6, at = null, subject = "", sender = ""), message(5, readable = false)))
         val state = inbox(box)
         assertEquals("a1@example.com" to "Checked 9:42 AM", state.title to state.detail, "whose, and as of when")
+        assertEquals(5L, state.uidValidity, "what its numbers belong to")
         assertEquals(InboxRow(9, "Ada", "Hi 9", "9:42", unread = true, flagged = true), state.rows.first(), "today")
         assertEquals(listOf("9:42", "Wed", "Dec 5", "", "9:42"), state.rows.map { it.time }, "times")
         assertEquals("No sender" to "No subject", state.rows[3].run { sender to subject }, "nothing to show is said")
@@ -130,6 +137,7 @@ class WordsTest {
         assertEquals("That\u2019s the newest 100. Older mail is on a computer." to null, end(box(account(depth = 100), (1L..100L).map { message(it) })), "at the most")
         assertEquals("That\u2019s everything in the inbox." to null, end(box(account(isEnd = true))), "all of it")
         assertEquals("Nothing in the inbox." to null, end(box(account(isEnd = true), emptyList())), "empty")
+        assertEquals("Nothing left here. Older mail comes with the next check." to null, end(box(account(isEnd = false), emptyList())), "emptied on the phone, with older mail on the server")
         assertEquals("" to null, end(box(account(checked = null), emptyList())), "never checked: the line above says so")
         assertEquals("That\u2019s the newest 24." to LoadMore.OFFERED, end(box(messages = rows, queue = listOf(op(3, Change.TRASH)))), "one has just left")
     }
@@ -153,14 +161,23 @@ class WordsTest {
         assertEquals(1L, state.next, "the next older")
         assertNull(messageState(box(), 1, zone, now)!!.next, "the last has none")
         assertTrue(state.canArchive && state.canTrash && state.seen && !state.flagged, "the bar")
+        assertEquals(false to true, messageState(box(account().copy(canArchive = false)), 2, zone, now)!!.run { canArchive to canTrash }, "a server without an archive")
+        assertEquals(true to false, messageState(box(account().copy(canTrash = false)), 2, zone, now)!!.run { canArchive to canTrash }, "a server without a Trash")
+        fun marks(seen: Boolean, flagged: Boolean) = messageState(box(messages = listOf(message(2, seen = seen, flagged = flagged))), 2, zone, now)!!.run { this.seen to this.flagged }
+        assertEquals(listOf(false to true, true to false), listOf(marks(false, true), marks(true, false)), "which way a tap goes")
+        assertEquals("No sender" to "No subject", messageState(box(messages = listOf(message(2, sender = "", subject = ""))), 2, zone, now)!!.run { sender to subject }, "nothing to show is said")
+        assertEquals("" to "This message couldn\u2019t be read.", messageState(box(messages = listOf(message(2, readable = false, sender = "", subject = ""))), 2, zone, now)!!.run { sender to subject }, "as in the list")
         assertNull(messageState(box(), 7, zone, now), "one that is gone")
         assertNull(messageState(box(queue = listOf(op(2, Change.TRASH))), 2, zone, now), "or on its way out")
+        assertEquals("Friday 9:42 AM", messageState(box(messages = listOf(message(2, at = checkedAt.minusSeconds(6 * 86_400)))), 2, zone, now)!!.time, "six days ago")
+        assertEquals("December 10, 9:42 AM", messageState(box(messages = listOf(message(2, at = checkedAt.minusSeconds(7 * 86_400)))), 2, zone, now)!!.time, "seven: Thursday would read as today")
         assertEquals("December 5, 8:00 AM", messageState(box(messages = listOf(message(2, at = Instant.parse("2026-12-05T08:00:00Z")))), 2, zone, now)!!.time, "older than a week")
         assertEquals("December 5, 2025, 8:00 AM", messageState(box(messages = listOf(message(2, at = Instant.parse("2025-12-05T08:00:00Z")))), 2, zone, now)!!.time, "of another year")
     }
 
     @Test
     fun aMessageSaysWhatItLeavesOut() {
+        assertEquals(listOf(true, false, false), listOf(BodyState.READY, BodyState.NONE, BodyState.UNREADABLE).map { messageState(box(messages = listOf(message(2).copy(body = it))), 2, zone, now)!!.hasText }, "only a text that was read is asked for")
         fun notes(body: BodyState, cut: Boolean, attachments: Int) = messageState(box(messages = listOf(message(2).copy(body = body, cut = cut, attachments = attachments))), 2, zone, now)!!.notes
         assertEquals(emptyList(), notes(BodyState.READY, false, 0), "nothing")
         assertEquals(listOf("This message continues on a computer.", "2 attachments, not shown here."), notes(BodyState.READY, true, 2), "cut, with two")
