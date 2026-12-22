@@ -38,6 +38,7 @@ class AttachedTest {
         assertEquals("a long name.pdf", named("\"FILENAME*0\" \"a long \" \"FILENAME*1\" \"name.pdf\""), "in pieces")
         assertEquals("\u20ac 100%.pdf", named("\"FILENAME*1\" \" 100%.pdf\" \"FILENAME*0*\" \"UTF-8''%E2%82%AC\""), "in pieces of both kinds, in any order")
         assertEquals("caf\u00e9", named("\"FILENAME*\" \"iso-8859-1'en'caf%E9\""), "another character set")
+        assertEquals("\u043f", named("\"FILENAME*\" \"koi8-r''%D0\""), "and one that cannot be guessed")
         assertEquals("100%zz", named("\"FILENAME*\" \"''100%zz\""), "a sign that starts no number")
         assertEquals("exe.jpg", named("\"FILENAME*\" \"UTF-8''%E2%80%AEexe%0D%0A.jpg\"").replace(" ", ""), "nothing that turns text around, and one line")
         assertEquals("", named("\"FILENAME*5\" \"lost\""), "a piece of nothing is still a file")

@@ -528,8 +528,27 @@ class MailSyncTest {
         assertEquals(Fetched.GONE, done(fetched(short).first), "moved half way")
     }
 
+    /** Two signs at the end mean one only when it is known that nothing follows. */
+    @Test
+    fun aFileEndsWithWhatWasHeldBack() {
+        val text = Attached("2", "a.txt", "text/plain", "quoted-printable", encodedSize = 3)
+        val (outcome, bytes) = fetched(gmail().opens(3).on(pieceOf(0), piece(0, "a==")).leaves(), text)
+        assertEquals(Fetched.WHOLE to "a=", done(outcome) to String(bytes), "to the last letter")
+    }
+
+    /** It would take no room, and all the time there is. */
+    @Test
+    fun aFileOfNothingEnds() {
+        val server = gmail().opens(3)
+        val noise = "!".repeat(131_072)
+        for (i in 0..Limits.FILE_BYTES * 4 / 131_072) server.on(pieceOf(i * 131_072), piece(i * 131_072, noise))
+        assertEquals(Fetched.TOO_LARGE, done(fetched(server.leaves()).first), "though nothing of it was kept")
+        server.finish()
+    }
+
     @Test
     fun aFileThatIsNotAsItWasDescribed() {
+        assertEquals(Trouble.Unreadable, failed(fetched(gmail().opens(3).on(pieceOf(0), piece(0, "A".repeat(131_073)))).first).trouble, "more than was asked for")
         val wrong = gmail().opens(3).on(pieceOf(0), piece(7, "QUJD"))
         assertEquals(Trouble.Unreadable, failed(fetched(wrong).first).trouble, "a piece from another place")
         val server = gmail().opens(3)
