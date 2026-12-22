@@ -2,6 +2,7 @@ package dev.tyler.mailbox.engine
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The numbers a reviewer would check the tool against. Changing one is a design change, not a tweak. */
 class LimitsTest {
@@ -20,6 +21,7 @@ class LimitsTest {
         assertEquals(256 * 1024, Limits.LITERAL_BYTES, "literal")
         assertEquals(64 * 1024, Limits.LINE_BYTES, "line")
         assertEquals(512 * 1024, Limits.RESPONSE_BYTES, "whole response")
+        assertTrue(Limits.LIST_STEP * Limits.HTML_FETCH_BYTES * 3 / 2 < Limits.REPLY_BYTES, "a full step of HTML fits in one reply")
         assertEquals(32, Limits.NESTING, "nesting")
         assertEquals(100, Limits.BODY_PARTS, "body parts")
     }

@@ -19,6 +19,9 @@ object Limits {
     const val LINE_BYTES = 64 * 1024
     const val LITERAL_BYTES = 256 * 1024
     const val RESPONSE_BYTES = 512 * 1024
+
+    /** All the responses to one command. The largest real one is 25 HTML parts, about 2.4 MB. */
+    const val REPLY_BYTES = 4 * 1024 * 1024
     const val NESTING = 32
     const val BODY_PARTS = 100
 
