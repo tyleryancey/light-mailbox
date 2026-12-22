@@ -26,6 +26,8 @@ internal object Commands {
     /** PEEK leaves the messages unread. */
     fun starts(uids: List<Long>, section: String, bytes: Int): String = "UID FETCH ${set(uids)} (BODY.PEEK[$section]<0.$bytes>)"
 
+    fun piece(uid: Long, section: String, from: Long, bytes: Int): String = "UID FETCH $uid (BODY.PEEK[$section]<$from.$bytes>)"
+
     fun countFrom(uid: Long): String = "UID SEARCH RETURN (COUNT) UID $uid:$MAX_UID"
 
     fun listFrom(uid: Long): String = "UID SEARCH UID $uid:$MAX_UID"

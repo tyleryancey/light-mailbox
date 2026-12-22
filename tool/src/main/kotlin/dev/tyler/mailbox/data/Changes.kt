@@ -128,13 +128,15 @@ private fun Mailbox.merged(rows: List<MessageRow>, result: Listing): List<Messag
         val new = result.bodies[row.uid]
         // One that cannot be read now, or comes back empty, is no reason to lose what was read before.
         val body = new?.takeUnless { (it.state == BodyState.UNREADABLE && old != null) || (it.state == BodyState.NONE && old?.body == BodyState.READY) }
+        val isRead = new != null && new.state != BodyState.UNREADABLE
         val message = Message(
             row.uid, row.sender, row.address, row.subject, row.receivedAt, row.seen, row.flagged, row.readable,
             body = body?.state ?: old?.body ?: BodyState.UNREADABLE,
             cut = body?.cut ?: old?.cut ?: false,
-            attachments = body?.attachments ?: old?.attachments ?: 0,
+            attachments = if (isRead) 0 else old?.attachments ?: 0,
             // An empty answer is an answer, and need not be asked for at every check.
-            reader = if (new != null && new.state != BodyState.UNREADABLE) TEXT_READER else old?.reader ?: 0,
+            reader = if (isRead) TEXT_READER else old?.reader ?: 0,
+            files = if (isRead || old == null) new?.files.orEmpty() else old.files,
         )
         queue.filter { it.uid == row.uid }.fold(message) { m, op -> m.with(op.change) }
     }

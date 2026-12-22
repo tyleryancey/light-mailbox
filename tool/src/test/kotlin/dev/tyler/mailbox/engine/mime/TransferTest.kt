@@ -3,6 +3,7 @@ package dev.tyler.mailbox.engine.mime
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -66,5 +67,34 @@ class TransferTest {
         assertContentEquals(bytes("A"), decodeTransfer("quoted-printable", bytes("=41")), "quoted-printable")
         assertContentEquals(bytes("A"), decodeTransfer("base64", bytes("QQ==")), "base64")
         assertNull(decodeTransfer("x-uuencode", bytes("A")), "an encoding nobody here can read")
+    }
+
+    /** What waits for its end is in memory, so nobody may make it wait for ever. */
+    @Test
+    fun littleIsHeldBack() {
+        for (sign in listOf(" ", "=", "\r", "=A", "= \t")) {
+            val decoder = assertNotNull(TransferDecoder.of("quoted-printable"), "a decoder")
+            repeat(40) { decoder.next(sign.repeat(30_000).toByteArray()) }
+            assertTrue(decoder.rest().size <= 4_096, "of ${sign.toByteArray().toList()}")
+        }
+    }
+
+    /** A file comes in pieces, cut anywhere. */
+    @Test
+    fun piecesGiveTheSameAsTheWhole() {
+        val bytes = ByteArray(500) { (it * 7).toByte() }
+        val sources = listOf(
+            "base64" to java.util.Base64.getMimeEncoder().encode(bytes),
+            "quoted-printable" to "Caf=C3=A9 =\r\nau lait  \r\n=3D= \r\n end=\r\n.  ".repeat(9).toByteArray(),
+            "8bit" to bytes,
+        )
+        for ((encoding, source) in sources) for (size in listOf(1, 2, 3, 7, 64, 10_000)) {
+            val decoder = assertNotNull(TransferDecoder.of(encoding), encoding)
+            val out = java.io.ByteArrayOutputStream()
+            for (from in source.indices step size) out.write(decoder.next(source.copyOfRange(from, minOf(source.size, from + size))))
+            out.write(decoder.rest())
+            assertEquals(decodeTransfer(encoding, source)!!.toList(), out.toByteArray().toList(), "$encoding in pieces of $size")
+        }
+        assertNull(TransferDecoder.of("x-uuencode"), "one that nobody here can read")
     }
 }

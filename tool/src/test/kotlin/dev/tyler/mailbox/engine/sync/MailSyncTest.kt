@@ -1,10 +1,12 @@
 package dev.tyler.mailbox.engine.sync
 
 import dev.tyler.mailbox.engine.MailFailure
+import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.ScriptedServer
 import dev.tyler.mailbox.engine.imap.Credentials
 import dev.tyler.mailbox.engine.imap.Targets
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.net.Deadline
 import java.io.Closeable
 import java.time.Clock
@@ -13,6 +15,7 @@ import java.time.ZoneOffset
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -102,7 +105,7 @@ class MailSyncTest {
         assertEquals(listOf(false, true, false), got.rows.map { it.flagged }, "flags")
         assertEquals(Instant.parse("2026-03-04T10:00:00Z"), newest.receivedAt, "arrival")
         assertEquals(mapOf(12L to "hello", 11L to "there"), got.bodies.mapValues { it.value.text }, "only the texts not already here")
-        assertEquals(1 to BodyState.READY, got.bodies.getValue(12).let { it.attachments to it.state }, "one attachment, never fetched")
+        assertEquals(1 to BodyState.READY, got.bodies.getValue(12).let { it.files.size to it.state }, "one attachment, never fetched")
         assertEquals(Triple(3L, 5L, true), Triple(got.inboxCount, got.uidValidity, got.isEnd), "the inbox")
         assertFalse(got.reset, "the same mailbox as before")
         assertEquals("user@example.com", got.signedIn.loginName, "the name that worked")
@@ -468,5 +471,102 @@ class MailSyncTest {
     fun anAlertInTheGreetingIsPassedOn() {
         val server = ScriptedServer("* OK [ALERT] Maintenance at noon").on("CAPABILITY", "* CAPABILITY SASL-IR AUTH=PLAIN").signsIn("user@example.com", "MOVE").opens(0).leaves()
         assertEquals("Maintenance at noon", done(sync(server).check(account(), deadline())).signedIn.alert, "as sent")
+    }
+
+    // Files
+
+    private val photo = Attached("2", "a.jpg", "image/jpeg", "base64", encodedSize = 131_076)
+    private val small = Attached("2", "a.txt", "text/plain", "base64", encodedSize = 4)
+    private fun piece(from: Int, text: String) = "* 1 FETCH (UID 12 BODY[2]<$from> {${text.length}}\r\n$text)"
+    private fun pieceOf(from: Int) = "UID FETCH 12 (BODY.PEEK[2]<$from.131072>)"
+
+    private fun fetched(server: ScriptedServer, file: Attached = photo, state: AccountState = account()): Pair<Outcome<Fetched>, ByteArray> {
+        val out = java.io.ByteArrayOutputStream()
+        return sync(server).fetch(state, 12, file, deadline()) { out.write(it) } to out.toByteArray()
+    }
+
+    @Test
+    fun aFileComesInPieces() {
+        val server = gmail().opens(3).on(pieceOf(0), piece(0, "AAAA".repeat(32_768))).on(pieceOf(131_072), piece(131_072, "QUJD")).leaves()
+        val (outcome, bytes) = fetched(server)
+        assertEquals(Fetched.WHOLE, done(outcome), "all of it")
+        assertEquals(98_307 to "ABC", bytes.size to String(bytes.copyOfRange(98_304, 98_307)), "decoded and in order")
+        server.finish()
+    }
+
+    @Test
+    fun aFileThatEndsWithAPiece() {
+        val exact = Attached("2", "a.jpg", "image/jpeg", "base64", encodedSize = 131_072)
+        for (last in listOf(arrayOf(piece(131_072, "")), arrayOf("* 1 FETCH (UID 12 BODY[2]<131072> NIL)"), emptyArray())) {
+            val server = gmail().opens(3).on(pieceOf(0), piece(0, "AAAA".repeat(32_768))).on(pieceOf(131_072), *last).leaves()
+            assertEquals(Fetched.WHOLE, done(fetched(server, exact).first), "ended by ${last.toList()}")
+            server.finish()
+        }
+    }
+
+    /** A phone that fills up half way must not leave the line open. */
+    @Test
+    fun aFileThatCannotBeKept() {
+        val server = gmail().opens(3).on(pieceOf(0), piece(0, "QUJD"))
+        assertFailsWith<java.io.IOException>("told to whoever keeps it") { sync(server).fetch(account(), 12, photo, deadline()) { throw java.io.IOException("full") } }
+        server.finish()
+    }
+
+    /** The size it was said to have can be wrong, so a short piece is only believed once nothing follows it. */
+    @Test
+    fun aShortPieceIsNotAlwaysTheLast() {
+        val file = Attached("2", "a.jpg", "image/jpeg", "base64", encodedSize = 9_000)
+        val (outcome, bytes) = fetched(gmail().opens(3).on(pieceOf(0), piece(0, "QUJD")).on(pieceOf(4), piece(4, "REVG")).on(pieceOf(8), piece(8, "")).leaves(), file)
+        assertEquals(Fetched.WHOLE to "ABCDEF", done(outcome) to String(bytes), "both pieces")
+        assertEquals(Fetched.WHOLE, done(fetched(gmail().opens(3).on(pieceOf(0), piece(0, "QUJD")).on(pieceOf(4)).leaves(), file).first), "and no answer is an end too")
+    }
+
+    /** Looking at a file sends nothing: the inbox is opened read-only, and what waits goes on waiting. */
+    @Test
+    fun fetchingAFileChangesNothing() {
+        val server = gmail().opens(3, with = "EXAMINE").on(pieceOf(0), piece(0, "QUJD")).leaves()
+        val (outcome, bytes) = fetched(server, small, state = account(queue = listOf(op(Change.TRASH, 12))))
+        assertEquals(Fetched.WHOLE to "ABC", done(outcome) to String(bytes), "the file")
+        server.finish()
+    }
+
+    @Test
+    fun aFileThatIsNotThere() {
+        assertEquals(Fetched.GONE, done(fetched(gmail().opens(3).on(pieceOf(0)).leaves()).first), "the message was moved")
+        assertEquals(Fetched.GONE, done(fetched(gmail().opens(3, validity = 6).leaves()).first), "the number means another message now")
+        val short = gmail().opens(3).on(pieceOf(0), piece(0, "AAAA".repeat(32_768))).on(pieceOf(131_072)).leaves()
+        assertEquals(Fetched.GONE, done(fetched(short).first), "moved half way")
+    }
+
+    /** Two signs at the end mean one only when it is known that nothing follows. */
+    @Test
+    fun aFileEndsWithWhatWasHeldBack() {
+        val text = Attached("2", "a.txt", "text/plain", "quoted-printable", encodedSize = 3)
+        val (outcome, bytes) = fetched(gmail().opens(3).on(pieceOf(0), piece(0, "a==")).leaves(), text)
+        assertEquals(Fetched.WHOLE to "a=", done(outcome) to String(bytes), "to the last letter")
+    }
+
+    /** It would take no room, and all the time there is. */
+    @Test
+    fun aFileOfNothingEnds() {
+        val server = gmail().opens(3)
+        val noise = "!".repeat(131_072)
+        for (i in 0..Limits.FILE_BYTES * 4 / 131_072) server.on(pieceOf(i * 131_072), piece(i * 131_072, noise))
+        assertEquals(Fetched.TOO_LARGE, done(fetched(server.leaves()).first), "though nothing of it was kept")
+        server.finish()
+    }
+
+    @Test
+    fun aFileThatIsNotAsItWasDescribed() {
+        assertEquals(Trouble.Unreadable, failed(fetched(gmail().opens(3).on(pieceOf(0), piece(0, "A".repeat(131_073)))).first).trouble, "more than was asked for")
+        val wrong = gmail().opens(3).on(pieceOf(0), piece(7, "QUJD"))
+        assertEquals(Trouble.Unreadable, failed(fetched(wrong).first).trouble, "a piece from another place")
+        val server = gmail().opens(3)
+        val pieces = Limits.FILE_BYTES / (131_072 / 4 * 3) + 1
+        for (i in 0 until pieces) server.on(pieceOf(i * 131_072), piece(i * 131_072, "AAAA".repeat(32_768)))
+        val (outcome, bytes) = fetched(server.leaves())
+        assertEquals(Fetched.TOO_LARGE, done(outcome), "it goes on for ever")
+        assertTrue(bytes.size <= Limits.FILE_BYTES, "no more than the limit is kept")
+        server.finish()
     }
 }

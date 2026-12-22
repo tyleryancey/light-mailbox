@@ -2,6 +2,7 @@ package dev.tyler.mailbox.data
 
 import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.mime.TEXT_READER
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.PendingOp
@@ -49,9 +50,11 @@ data class Message(
     val readable: Boolean,
     val body: BodyState,
     val cut: Boolean,
+    /** How many files an older [reader] counted, without keeping what they were. */
     val attachments: Int,
     /** The [TEXT_READER] that read the text. */
     val reader: Int,
+    val files: List<Attached> = emptyList(),
 )
 
 /** The messages whose text need not be asked for. One that did not come, could not be read, or was read by an older version is. */

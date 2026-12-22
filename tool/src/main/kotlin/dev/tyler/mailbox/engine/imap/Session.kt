@@ -150,6 +150,19 @@ class Session(private val wire: Wire, private val provider: Provider) {
         return uids.mapNotNull { uid -> rows[uid]?.sections?.get(section.uppercase())?.let { uid to it } }.toMap()
     }
 
+    /** Up to [bytes] of [section], beginning at [from]. Null when there is no such message, or no more of it. */
+    fun piece(uid: Long, section: String, from: Long, bytes: Int): ByteArray? {
+        val reply = run(Commands.piece(uid, section, from, bytes))
+        val row = byUid(reply)[uid]
+        val piece = row?.sections?.get(section.uppercase())
+        if (piece == null) {
+            needed(reply)
+            return null
+        }
+        if (row.origins[section.uppercase()] != from || piece.size > bytes) throw MailFailure.Unreadable("a piece that was not asked for")
+        return piece
+    }
+
     /**
      * How many messages have a UID of [uid] or more. Asked again if a message came or went meanwhile, so that the
      * count and [exists] are of the same moment.

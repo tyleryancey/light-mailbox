@@ -20,6 +20,8 @@ class FetchedRow(
     val structure: Part? = null,
     /** Content by section name, such as "1.2", without the "<0>" that marks a partial fetch. */
     val sections: Map<String, ByteArray> = emptyMap(),
+    /** Where in the part each of [sections] begins. */
+    val origins: Map<String, Long> = emptyMap(),
 ) {
     val seen: Boolean? get() = flags?.contains("\\seen")
     val flagged: Boolean? get() = flags?.contains("\\flagged")
@@ -34,6 +36,7 @@ class FetchedRow(
         envelope = later.envelope ?: envelope,
         structure = later.structure ?: structure,
         sections = sections + later.sections,
+        origins = origins + later.origins,
     )
 }
 
@@ -46,6 +49,7 @@ internal fun readRow(seq: Long, values: List<Value>): FetchedRow {
     val items = (values.firstOrNull() as? Value.Group)?.items ?: return FetchedRow(seq)
     val named = HashMap<String, Value>()
     val sections = HashMap<String, ByteArray>()
+    val origins = HashMap<String, Long>()
     for (i in 0 until items.size - 1 step 2) {
         val name = (items[i] as? Value.Word)?.text?.uppercase() ?: continue
         val value = items[i + 1]
@@ -58,6 +62,7 @@ internal fun readRow(seq: Long, values: List<Value>): FetchedRow {
                 Value.Nil -> ByteArray(0)
                 else -> continue
             }
+            origins[section.groupValues[1]] = section.groupValues[2].ifEmpty { "0" }.toLongOrNull() ?: -1
         }
     }
     return FetchedRow(
@@ -69,6 +74,7 @@ internal fun readRow(seq: Long, values: List<Value>): FetchedRow {
         envelope = named["ENVELOPE"]?.let(::readEnvelope),
         structure = named["BODYSTRUCTURE"]?.let(::readBodyStructure),
         sections = sections,
+        origins = origins,
     )
 }
 
@@ -100,6 +106,6 @@ internal fun parseInternalDate(text: String): Instant? {
     }
 }
 
-private val SECTION = Regex("""BODY\[(.*)](?:<\d+>)?""")
+private val SECTION = Regex("""BODY\[(.*)](?:<(\d+)>)?""")
 private val INTERNAL_DATE = Regex("""([ \d]?\d)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)""")
 private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")

@@ -11,7 +11,9 @@ import java.nio.charset.CodingErrorAction
  * whose last bytes are missing is left out.
  */
 fun decodeText(bytes: ByteArray, label: String?, cut: Boolean = false): String {
-    val name = CHARSET_NAMES[cleanLabel(label)]
+    val clean = cleanLabel(label)
+    // ASCII has no such bytes, so with one of them the label has said nothing.
+    val name = if (clean in ASCII && bytes.any { it < 0 }) null else CHARSET_NAMES[clean]
     val text = if (name != null) {
         decode(bytes, name, cut, CodingErrorAction.REPLACE)
     } else {
@@ -35,6 +37,8 @@ private fun decode(bytes: ByteArray, name: String, cut: Boolean, onError: Coding
     return out.toString()
 }
 
+private val ASCII = setOf("us-ascii", "ascii", "ansi_x3.4-1968", "iso646-us")
+
 /**
  * Every label the tool knows, and the one decoder it uses for each. A platform's own lookup is never asked
  * about a label: it differs between a desktop and the phone, and a message must not choose what gets loaded.
@@ -44,7 +48,7 @@ internal val CHARSET_NAMES: Map<String, String> = HashMap<String, String>().appl
     read("UTF-8", "utf-8", "utf8", "unicode-1-1-utf-8")
     // Mail that claims the first two often holds the third, which is the same but for 32 more characters.
     read("windows-1252", "iso-8859-1", "iso8859-1", "iso_8859-1", "latin1", "l1", "cp819")
-    read("windows-1252", "us-ascii", "ascii", "ansi_x3.4-1968", "iso646-us")
+    for (label in ASCII) read("windows-1252", label)
     read("windows-1252", "windows-1252", "cp1252", "cp-1252", "x-cp1252")
     for (n in listOf(2, 3, 4, 5, 6, 7, 8, 13, 15)) read("ISO-8859-$n", "iso-8859-$n", "iso8859-$n", "iso_8859-$n")
     read("ISO-8859-2", "latin2")

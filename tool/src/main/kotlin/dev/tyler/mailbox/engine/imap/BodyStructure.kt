@@ -1,6 +1,7 @@
 package dev.tyler.mailbox.engine.imap
 
 import dev.tyler.mailbox.engine.Limits
+import dev.tyler.mailbox.engine.mime.fileName
 
 /**
  * One part of a message, as the server describes it. Types, encodings and parameter names are in lower case.
@@ -11,31 +12,34 @@ sealed class Part(
     val type: String,
     val subtype: String,
     val disposition: String?,
-    val hasFileName: Boolean,
+    /** Null without one. */
+    val fileName: String?,
 ) {
+    val hasFileName: Boolean get() = fileName != null
+
     class Leaf(
         section: String,
         type: String,
         subtype: String,
         disposition: String?,
-        hasFileName: Boolean,
+        fileName: String?,
         val parameters: Map<String, String>,
         val encoding: String,
         /** Bytes before decoding, as declared. */
         val size: Long,
         /** Lines, which only a text has. */
         val lines: Long?,
-    ) : Part(section, type, subtype, disposition, hasFileName)
+    ) : Part(section, type, subtype, disposition, fileName)
 
-    class Multi(section: String, subtype: String, disposition: String?, hasFileName: Boolean, val children: List<Part>) :
-        Part(section, "multipart", subtype, disposition, hasFileName)
+    class Multi(section: String, subtype: String, disposition: String?, fileName: String?, val children: List<Part>) :
+        Part(section, "multipart", subtype, disposition, fileName)
 
     /** A part whose description cannot be read. It keeps its place, so that the numbers of the others hold. */
-    class Unknown(section: String) : Part(section, "", "", null, false)
+    class Unknown(section: String) : Part(section, "", "", null, null)
 
     /** A forwarded message. [body] is null when its inside is not described, or not readably. */
-    class Message(section: String, subtype: String, disposition: String?, hasFileName: Boolean, val body: Part?) :
-        Part(section, "message", subtype, disposition, hasFileName)
+    class Message(section: String, subtype: String, disposition: String?, fileName: String?, val body: Part?, val size: Long = 0) :
+        Part(section, "message", subtype, disposition, fileName)
 }
 
 /** Null when the structure cannot be read or has too many parts: the message then has no text to show. */
@@ -68,7 +72,7 @@ private class StructureReader {
         for ((i, body) in bodies.withIndex()) children.add(part(body, child(section, i + 1)) ?: Part.Unknown(child(section, i + 1)))
         val subtype = (items.getOrNull(bodies.size) as? Value.Text)?.latin1()?.lowercase() ?: return null
         val (disposition, named) = disposition(items.getOrNull(bodies.size + 2))
-        return Part.Multi(section, subtype, disposition, named || hasName(parameters(items.getOrNull(bodies.size + 1)), "name"), children)
+        return Part.Multi(section, subtype, disposition, named.or(fileName(parameters(items.getOrNull(bodies.size + 1)), "name")), children)
     }
 
     /** Type, subtype, parameters, id, description, encoding, size; then fields that depend on the type; then extensions. */
@@ -86,18 +90,18 @@ private class StructureReader {
             else -> 7
         }
         val (disposition, named) = disposition(items.getOrNull(extensions + 1))
-        val hasFileName = named || hasName(parameters, "name")
+        val fileName = named.or(fileName(parameters, "name"))
         if (isMessage) {
             val body = if (described) whole(items[8], section) else null
-            return Part.Message(section, subtype, disposition, hasFileName, body)
+            return Part.Message(section, subtype, disposition, fileName, body, items[6].asNumber() ?: 0)
         }
         val encoding = items[5].asText()?.lowercase() ?: "7bit"
-        return Part.Leaf(section, type, subtype, disposition, hasFileName, parameters, encoding, items[6].asNumber() ?: 0, lines = if (extensions == 8) items[7].asNumber() else null)
+        return Part.Leaf(section, type, subtype, disposition, fileName, parameters, encoding, items[6].asNumber() ?: 0, lines = if (extensions == 8) items[7].asNumber() else null)
     }
 
-    private fun disposition(value: Value?): Pair<String?, Boolean> {
-        val items = (value as? Value.Group)?.items ?: return null to false
-        return items.firstOrNull()?.asText()?.lowercase() to hasName(parameters(items.getOrNull(1)), "filename")
+    private fun disposition(value: Value?): Pair<String?, String?> {
+        val items = (value as? Value.Group)?.items ?: return null to null
+        return items.firstOrNull()?.asText()?.lowercase() to fileName(parameters(items.getOrNull(1)), "filename")
     }
 
     private fun parameters(value: Value?): Map<String, String> {
@@ -110,7 +114,6 @@ private class StructureReader {
         return found
     }
 
-    /** True for "name" and for its encoded and split forms, "name*" and "name*0*". */
-    private fun hasName(parameters: Map<String, String>, name: String): Boolean =
-        parameters.keys.any { it == name || it.startsWith("$name*") }
+    /** The other name counts when this one is missing or says nothing. */
+    private fun String?.or(other: String?): String? = this?.ifEmpty { null } ?: other ?: this
 }

@@ -22,13 +22,13 @@ class BodyChoice(
  * [choice] is null when the message has nothing that can be shown as text. [instead] is the page beside a chosen plain
  * text, for when that turns out to be little but links.
  */
-class BodyPlan(val choice: BodyChoice?, val attachments: Int, val instead: BodyChoice? = null)
+class BodyPlan(val choice: BodyChoice?, val instead: BodyChoice?, val files: List<Attached>)
 
 /** Decides from the structure alone, before any content is fetched. */
 fun planBody(root: Part): BodyPlan {
     val leaf = pick(root)
     val page = leaf?.takeIf { it.subtype == "plain" }?.let { pageBeside(root, it) }
-    return BodyPlan(leaf?.let(::choice), countAttachments(root, leaf), page?.let(::choice))
+    return BodyPlan(leaf?.let(::choice), page?.let(::choice), files(root, leaf))
 }
 
 private fun choice(part: Part.Leaf): BodyChoice {
@@ -79,18 +79,38 @@ private fun pickAlternative(found: List<Part.Leaf>): Part.Leaf? {
 }
 
 /**
- * Parts that are attached or have a file name, without [shown]. What is inside a forwarded message is not counted, nor
- * are the pictures of a page: those come [withPage], in one "related" group. That a part calls itself "inline" says
- * nothing, since phones send real photos so.
+ * Everything but [shown] that a person might want, by the group it is [within]. A text counts if it is attached or has a
+ * file name, anything else also without. What is inside a forwarded message is not looked at. The pictures of a page
+ * come in one "related" group; the smallest are logos and spacers. That a part calls itself "inline" says nothing,
+ * since phones send real photos so.
  */
-private fun countAttachments(part: Part, shown: Part?, withPage: Boolean = false): Int = when {
-    part === shown -> 0
-    part.disposition == "attachment" -> 1
-    withPage && part.type == "image" -> 0
-    part.hasFileName -> 1
-    part is Part.Multi -> part.children.sumOf { countAttachments(it, shown, withPage = part.subtype == "related") }
-    else -> 0
+private fun files(part: Part, shown: Part?, within: String = ""): List<Attached> {
+    val isNamed = part.disposition == "attachment" || part.hasFileName
+    return when {
+        part === shown -> emptyList()
+        part is Part.Multi -> part.children.flatMap { files(it, shown, within = part.subtype) }.ifEmpty { if (part.disposition == "attachment") listOf(attached(part)) else emptyList() }
+        // The half of a Mac file that only a Mac can use.
+        within == "appledouble" && part.subtype == "applefile" -> emptyList()
+        within == "related" && part.disposition != "attachment" && part.type == "image" -> listOf(attached(part, inPage = true)).filter { it.bytes >= LOGO_BYTES }
+        isNamed -> listOf(attached(part))
+        // Unnamed, these are for programs: what a page needs, a signature, a key, the report of a mail server.
+        within in FOR_PROGRAMS -> emptyList()
+        part is Part.Message || (part is Part.Leaf && part.type in FOR_PEOPLE) -> listOf(attached(part))
+        else -> emptyList()
+    }
 }
 
+private fun attached(part: Part, inPage: Boolean = false): Attached {
+    val leaf = part as? Part.Leaf
+    val size = leaf?.size ?: (part as? Part.Message)?.size ?: 0
+    return Attached(part.section, part.fileName.orEmpty(), "${part.type}/${part.subtype}".take(MAX_WORD), leaf?.encoding.orEmpty().take(MAX_WORD), size, leaf?.parameters?.get("charset")?.take(MAX_WORD), inPage)
+}
+
+private const val LOGO_BYTES = 10_000
+private val FOR_PROGRAMS = setOf("related", "signed", "encrypted", "report", "alternative")
+private val FOR_PEOPLE = setOf("image", "audio", "video", "application", "model", "font")
+
+/** Longer than any real type, encoding or character set. Every one of them is stored. */
+private const val MAX_WORD = 100
 private const val STUB_BYTES = 200
 private const val STUB_FACTOR = 10

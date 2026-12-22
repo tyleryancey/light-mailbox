@@ -67,29 +67,85 @@ private fun lineEndLength(bytes: ByteArray, at: Int): Int = when {
 
 internal fun hexValue(bytes: ByteArray, at: Int): Int = if (at < bytes.size) Character.digit(bytes[at].toInt().toChar(), 16) else -1
 
-/** Anything outside the alphabet is skipped. Padding ends a group, and another may follow it. */
-fun decodeBase64(bytes: ByteArray): ByteArray {
-    val out = ByteArrayOutputStream(bytes.size * 3 / 4 + 3)
-    var bits = 0
-    var held = 0
-    for (b in bytes) {
-        val value = when (val c = b.toInt().toChar()) {
-            in 'A'..'Z' -> c - 'A'
-            in 'a'..'z' -> c - 'a' + 26
-            in '0'..'9' -> c - '0' + 52
-            '+' -> 62
-            '/' -> 63
-            '=' -> { held = 0; continue }
-            else -> continue
-        }
-        bits = (bits shl 6) or value
-        held += 6
-        if (held >= 8) {
-            held -= 8
-            out.write(bits shr held)
+fun decodeBase64(bytes: ByteArray): ByteArray = Base64Decoder().next(bytes)
+
+/** One part that comes in pieces, cut anywhere. Together they give what the whole would have given. */
+interface TransferDecoder {
+    fun next(bytes: ByteArray): ByteArray
+
+    /** What could not be read without knowing what follows, once nothing does. */
+    fun rest(): ByteArray = ByteArray(0)
+
+    companion object {
+        /** Null when nobody here can read [encoding], which is in lower case. */
+        fun of(encoding: String): TransferDecoder? = when (encoding.trim()) {
+            "quoted-printable" -> QuotedPrintableDecoder()
+            "base64" -> Base64Decoder()
+            else -> if (isReadableTransfer(encoding)) PlainDecoder else null
         }
     }
-    return out.toByteArray()
+}
+
+private object PlainDecoder : TransferDecoder {
+    override fun next(bytes: ByteArray): ByteArray = bytes
+}
+
+/** Anything outside the alphabet is skipped. Padding ends a group, and another may follow it. */
+private class Base64Decoder : TransferDecoder {
+    private var bits = 0
+    private var held = 0
+
+    override fun next(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(bytes.size * 3 / 4 + 3)
+        for (b in bytes) {
+            val value = when (val c = b.toInt().toChar()) {
+                in 'A'..'Z' -> c - 'A'
+                in 'a'..'z' -> c - 'a' + 26
+                in '0'..'9' -> c - '0' + 52
+                '+' -> 62
+                '/' -> 63
+                '=' -> { held = 0; continue }
+                else -> continue
+            }
+            bits = (bits shl 6) or value
+            held += 6
+            if (held >= 8) {
+                held -= 8
+                out.write(bits shr held)
+            }
+        }
+        return out.toByteArray()
+    }
+}
+
+private class QuotedPrintableDecoder : TransferDecoder {
+    private var held = ByteArray(0)
+
+    override fun next(bytes: ByteArray): ByteArray {
+        val all = held + bytes
+        val end = settledEnd(all)
+        held = all.copyOfRange(end, all.size)
+        return decodeQuotedPrintable(all.copyOf(end))
+    }
+
+    override fun rest(): ByteArray = decodeQuotedPrintable(held)
+
+    /** Where the bytes end that mean the same whatever follows: not in blanks, a CR, or a sign that is not complete. */
+    private fun settledEnd(bytes: ByteArray): Int {
+        var end = bytes.size
+        while (end > 0) {
+            val last = bytes[end - 1].toInt()
+            if (last == SPACE || last == TAB || last == CR || last == EQUALS) end -= 1
+            else if (end > 1 && bytes[end - 2].toInt() == EQUALS) end -= 2
+            else break
+        }
+        // No honest line has that many. Whatever it is, it is not kept until it ends.
+        return if (bytes.size - end > MOST_HELD) bytes.size else end
+    }
+
+    private companion object {
+        const val MOST_HELD = 4 * 1024
+    }
 }
 
 private const val EQUALS = 61

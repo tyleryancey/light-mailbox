@@ -11,6 +11,9 @@ object Limits {
     /** Characters of text kept per message. */
     const val TEXT_CHARS = 8_000
 
+    /** Characters shown of a text file. */
+    const val FILE_CHARS = 20_000
+
     /** Bytes asked for of a plain part, and of an HTML part. */
     const val PLAIN_FETCH_BYTES = 12 * 1024
     const val HTML_FETCH_BYTES = 96 * 1024
@@ -24,6 +27,13 @@ object Limits {
     const val REPLY_BYTES = 4 * 1024 * 1024
     const val NESTING = 32
     const val BODY_PARTS = 100
+
+    /** One attached file, decoded, and what is asked for of it at a time. */
+    const val FILE_BYTES = 10 * 1024 * 1024
+    const val PIECE_BYTES = 128 * 1024
+
+    /** Fetching one file, from dialing to the end. */
+    const val FILE_SESSION_MS = 10 * 60 * 1_000L
 
     const val CONNECT_TIMEOUT_MS = 10_000
     const val READ_TIMEOUT_MS = 15_000

@@ -3,11 +3,13 @@ package dev.tyler.mailbox.ui
 import dev.tyler.mailbox.data.Account
 import dev.tyler.mailbox.data.AddResult
 import dev.tyler.mailbox.data.Checking
+import dev.tyler.mailbox.data.Fetching
 import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Message
 import dev.tyler.mailbox.data.Problem
 import dev.tyler.mailbox.engine.Provider
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
 import dev.tyler.mailbox.engine.sync.PendingOp
@@ -210,5 +212,44 @@ class WordsTest {
         assertEquals(listOf("This message continues on a computer.", "2 attachments, not shown here."), notes(BodyState.READY, true, 2), "cut, with two")
         assertEquals(listOf("This message can\u2019t be shown as text.", "1 attachment, not shown here."), notes(BodyState.NONE, false, 1), "no text")
         assertEquals(listOf("This message can\u2019t be shown as text."), notes(BodyState.UNREADABLE, false, 0), "unreadable")
+    }
+
+    // Files
+
+    private fun attached(name: String, type: String, bytes: Long) = Attached("2", name, type, "7bit", bytes)
+
+    @Test
+    fun whatAFileIsCalled() {
+        fun row(name: String, type: String, bytes: Long) = fileRow(attached(name, type, bytes)).let { Triple(it.name, it.detail, it.canOpen) }
+        assertEquals(Triple("notes.txt", "Text, 12 KB", true), row("notes.txt", "text/plain", 12_300), "one that opens here")
+        assertEquals(Triple("a.pdf", "PDF, 2.3 MB. Open this at a computer.", false), row("a.pdf", "application/pdf", 2_345_678), "one that does not")
+        assertEquals(Triple("big.txt", "Text, 11 MB. Open this at a computer.", false), row("big.txt", "text/plain", 11_000_000), "too large")
+        assertEquals(Triple("Video", "5 KB. Open this at a computer.", false), row("", "video/mp4", 5_000), "without a name")
+        assertEquals(Triple("Text", "", true), row("", "text/plain", 0), "without anything")
+        assertEquals(listOf("1 KB", "1 KB", "999 KB", "1 MB", "1.5 MB", "9.9 MB", "10 MB", "10 MB"), listOf(1L, 1_400, 999_499, 999_500, 1_500_000, 9_949_999, 9_950_000, 10_485_760).map(::shownSize), "sizes")
+    }
+
+    @Test
+    fun filesAreListedInsteadOfCounted() {
+        val state = messageState(box(messages = listOf(message(2).copy(attachments = 2, files = listOf(attached("a.txt", "text/plain", 5_000))))), 2, zone, now)!!
+        assertEquals(listOf("a.txt") to emptyList(), state.files.map { it.name } to state.notes, "a list says it all")
+    }
+
+    @Test
+    fun whyAFileIsNotHere() {
+        assertEquals("This message isn\u2019t in the inbox any more.", sentence(Fetching.Gone), "gone")
+        assertEquals("This file is larger than 10 MB. Open this at a computer.", sentence(Fetching.TooLarge), "it was larger than it said")
+        assertEquals(sentence(Problem.NO_CONNECTION, null), sentence(Fetching.Failed(Problem.NO_CONNECTION, null)), "as for a check")
+    }
+
+    @Test
+    fun howFarAFileIs() {
+        assertEquals(listOf("Getting the file\u2026", "Getting the file\u2026 45%", "Getting the file\u2026 99%", "Getting the file\u2026"), listOf(progress(0, 1_000), progress(450, 1_000), progress(1_200, 1_000), progress(50, 0)), "never done before it is, and no guess without a size")
+    }
+
+    @Test
+    fun whenAFileIsWorthAnotherTry() {
+        val again = listOf(Fetching.NotStored, Fetching.Failed(Problem.NO_ANSWER, null), Fetching.Failed(Problem.PASSWORD_REFUSED, null), Fetching.Failed(Problem.PASSWORD_LOST, null), Fetching.Gone, Fetching.TooLarge)
+        assertEquals(listOf(true, true, false, false, false, false), again.map(::canRepeat), "not with a refused password, nor for one that is not there")
     }
 }

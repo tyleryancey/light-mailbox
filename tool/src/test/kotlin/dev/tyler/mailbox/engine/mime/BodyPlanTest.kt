@@ -25,7 +25,7 @@ class BodyPlanTest {
     private val pdf = "(\"APPLICATION\" \"PDF\" (\"NAME\" \"a.pdf\") NIL NIL \"BASE64\" 90000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"a.pdf\")) NIL)"
     private val attached = " NIL (\"ATTACHMENT\" (\"FILENAME\" \"a.txt\")) NIL"
 
-    private fun chosen(structure: String): String = plan(structure).let { "${it.choice?.section} ${if (it.choice?.isHtml == true) "html" else "plain"} +${it.attachments}" }
+    private fun chosen(structure: String): String = plan(structure).let { "${it.choice?.section} ${if (it.choice?.isHtml == true) "html" else "plain"} +${it.files.size}" }
 
     @Test
     fun alternativesPreferPlain() {
@@ -75,9 +75,9 @@ class BodyPlanTest {
     fun aPartOfNothingButLineEndsIsPassedOver() {
         fun plain(size: Int, lines: Int) = "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" $size $lines)"
         val photo = "(\"IMAGE\" \"JPEG\" NIL NIL NIL \"BASE64\" 9000)"
-        assertEquals("3 plain +0", chosen("(${plain(4, 2)}$photo${plain(700, 9)} \"MIXED\")"), "two empty lines")
-        assertEquals("1 plain +0", chosen("(${plain(4, 1)}$photo${plain(700, 9)} \"MIXED\")"), "\"ok\" is a message")
-        assertEquals("1 plain +0", chosen("(${plain(4, 2)}$photo \"MIXED\")"), "when it is all there is")
+        assertEquals("3 plain +1", chosen("(${plain(4, 2)}$photo${plain(700, 9)} \"MIXED\")"), "two empty lines")
+        assertEquals("1 plain +1", chosen("(${plain(4, 1)}$photo${plain(700, 9)} \"MIXED\")"), "\"ok\" is a message")
+        assertEquals("1 plain +1", chosen("(${plain(4, 2)}$photo \"MIXED\")"), "when it is all there is")
         assertEquals("2 html +0", chosen("(${plain(6, 3)}${text("HTML", 40)} \"ALTERNATIVE\")"), "beside HTML")
     }
 

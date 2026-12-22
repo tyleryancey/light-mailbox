@@ -74,6 +74,7 @@ internal data class MessageHead(
     val cut: Boolean,
     val attachments: Int,
     @ColumnInfo(defaultValue = "0") val reader: Int,
+    @ColumnInfo(defaultValue = "") val files: String,
 )
 
 @Entity(
@@ -151,7 +152,7 @@ internal interface MailDao {
     suspend fun queue(changes: List<OpEntity>)
 }
 
-@Database(entities = [AccountEntity::class, MessageEntity::class, OpEntity::class], version = 2, exportSchema = false)
+@Database(entities = [AccountEntity::class, MessageEntity::class, OpEntity::class], version = 3, exportSchema = false)
 @TypeConverters(Times::class)
 abstract class MailDatabase : RoomDatabase() {
     internal abstract fun mail(): MailDao
@@ -160,6 +161,7 @@ abstract class MailDatabase : RoomDatabase() {
         /** Every version there has been. Without its step here, a phone with an older one could not open its mail. */
         val STEPS: Array<Migration> = arrayOf(
             Migration(1, 2) { it.execSQL("ALTER TABLE message ADD COLUMN reader INTEGER NOT NULL DEFAULT 0") },
+            Migration(2, 3) { it.execSQL("ALTER TABLE message ADD COLUMN files TEXT NOT NULL DEFAULT ''") },
         )
     }
 }

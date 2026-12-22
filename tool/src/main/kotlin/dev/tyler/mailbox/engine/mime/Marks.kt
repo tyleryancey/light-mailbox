@@ -4,7 +4,7 @@ package dev.tyler.mailbox.engine.mime
  * Which way of reading made a stored text. Raise it when the reading gets better: texts made by an older one are
  * fetched again at the next check.
  */
-const val TEXT_READER = 1
+const val TEXT_READER = 2
 
 /*
  * Bold and headings travel inside the text, as control characters. No message can bring its own: both ways of

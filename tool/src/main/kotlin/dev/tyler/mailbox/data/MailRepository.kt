@@ -5,28 +5,35 @@ import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.account.isPresent
 import dev.tyler.mailbox.engine.imap.Credentials
 import dev.tyler.mailbox.engine.imap.Targets
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.net.Connection
 import dev.tyler.mailbox.engine.net.Deadline
 import dev.tyler.mailbox.engine.sync.AccountState
 import dev.tyler.mailbox.engine.sync.Change
+import dev.tyler.mailbox.engine.sync.Fetched
 import dev.tyler.mailbox.engine.sync.MailSync
 import dev.tyler.mailbox.engine.sync.Outcome
 import dev.tyler.mailbox.engine.sync.PendingOp
 import dev.tyler.mailbox.engine.sync.SignedIn
 import dev.tyler.mailbox.engine.sync.Trouble
 import dev.tyler.mailbox.engine.sync.dueOps
+import java.io.IOException
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,8 +55,8 @@ sealed interface AddResult {
 }
 
 /**
- * The only caller of the engine, and the only writer of the store. It connects for four things: a check, loading
- * older mail, sending changes, and trying a sign-in, each because of a press. One connection is open at a time.
+ * The only caller of the engine, and the only writer of the store. It connects for five things: a check, loading
+ * older mail, sending changes, trying a sign-in, and fetching a file, each because of a press. One connection is open at a time.
  *
  * [scope] outlives the screens, so that leaving one does not end what it began.
  */
@@ -57,6 +64,7 @@ class MailRepository(
     private val store: MailStore,
     private val secrets: SecretStore,
     dial: (Provider, Deadline) -> Connection,
+    private val shelf: Shelf,
     private val clock: Clock,
     private val scope: CoroutineScope,
     private val io: CoroutineContext,
@@ -73,6 +81,10 @@ class MailRepository(
     /** What the running session has picked up. Guarded by [desk]. */
     private var sending: Set<PendingOp> = emptySet()
     private val sendingFor = MutableStateFlow<Long?>(null)
+
+    /** Whoever is waiting for a file. */
+    @Volatile
+    private var fetching: Job? = null
 
     /** The account whose session is running, whatever for. Its waiting changes are on their way. */
     val connectedTo: StateFlow<Long?> = sendingFor
@@ -215,6 +227,86 @@ class MailRepository(
         if (release(id) { box -> box.queue.filter { it.change.isMove } }) scope.launch { flush(id) }
     }
 
+    /**
+     * Fetches one file, for as long as the caller waits for it: a screen that closes ends it. [uidValidity] is the one
+     * of the list on screen. Waiting changes are left alone, and so is what is known about them. [onBytes] is told how
+     * many bytes of the file are here.
+     */
+    suspend fun fetch(id: Long, uidValidity: Long, uid: Long, wanted: Attached, onBytes: (Long) -> Unit): Fetching {
+        val mine = currentCoroutineContext().job
+        fetching = mine
+        return try {
+            line.withLock { fetchOnLine(id, uidValidity, uid, wanted, onBytes) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The database would not answer: a full disk, say.
+            Fetching.NotStored
+        } finally {
+            if (fetching === mine) fetching = null
+        }
+    }
+
+    /** For when the tool's first screen opens: the system can close its window without telling the screens that were on it. */
+    fun dropFiles() {
+        fetching?.cancel()
+        shelf.clear()
+    }
+
+    private suspend fun fetchOnLine(id: Long, uidValidity: Long, uid: Long, wanted: Attached, onBytes: (Long) -> Unit): Fetching {
+        val box = store.read(id)
+        if (box == null || box.account.uidValidity != uidValidity) return Fetching.Gone
+        if (box.isRefused) return Fetching.Failed(Problem.PASSWORD_REFUSED, null)
+        val password = store.secret(id)?.let { withContext(io) { secrets.open(it) } } ?: return Fetching.Failed(Problem.PASSWORD_LOST, null)
+        val file = shelf.next()
+        var isStored = true
+        var isWhole = false
+        var refusal: Trouble? = null
+        try {
+            val outcome = connected(Limits.FILE_SESSION_MS) { deadline ->
+                try {
+                    file.outputStream().use { out ->
+                        var bytes = 0L
+                        sync.fetch(box.state(password, emptyList()), uid, wanted, deadline) { piece ->
+                            out.write(piece)
+                            bytes += piece.size
+                            onBytes(bytes)
+                        }
+                    }.also { refusal = (it as? Outcome.Failed)?.trouble as? Trouble.PasswordRefused }
+                } catch (e: IOException) {
+                    // What goes wrong with the server is an outcome. This is the phone, which is full.
+                    isStored = false
+                    Outcome.NothingToDo
+                }
+            }
+            return when {
+                !isStored -> Fetching.NotStored
+                outcome is Outcome.Done -> when (outcome.value) {
+                    Fetched.WHOLE -> Fetching.Here(file).also { isWhole = true }
+                    Fetched.GONE -> Fetching.Gone
+                    Fetched.TOO_LARGE -> Fetching.TooLarge
+                }
+                else -> {
+                    val (problem, words) = if (outcome is Outcome.Failed) problem(outcome.trouble) else Problem.UNREADABLE to null
+                    Fetching.Failed(problem, words)
+                }
+            }
+        } finally {
+            if (!isWhole) file.delete()
+            refusal?.let { keepRefusal(id, it) }
+        }
+    }
+
+    /** Nothing else may try that password either, so this is written down even if whoever asked has gone. */
+    private suspend fun keepRefusal(id: Long, refusal: Trouble) = withContext(NonCancellable) {
+        try {
+            val (problem, words) = problem(refusal)
+            desk.withLock { store.update(id) { Write(it.afterFailure(problem, words, emptyList(), wasCheck = false)) } }
+        } catch (e: Exception) {
+            // Then the next check finds out for itself.
+        }
+    }
+
     /** Whether there was a move to release. One that is being sent is left as it is, so that its answer still finds it. */
     private suspend fun release(id: Long, which: (Mailbox) -> List<PendingOp>): Boolean = desk.withLock {
         var any = false
@@ -280,8 +372,8 @@ class MailRepository(
     }
 
     /** A fault in the engine must not take the tool down with every check: it counts as a reply that could not be read. */
-    private suspend fun <T> connected(run: (Deadline) -> Outcome<T>): Outcome<T> = withContext(io) {
-        Deadline(Limits.SESSION_MS).use { deadline ->
+    private suspend fun <T> connected(millis: Long = Limits.SESSION_MS, run: (Deadline) -> Outcome<T>): Outcome<T> = withContext(io) {
+        Deadline(millis).use { deadline ->
             // A blocked read does not notice a cancel. Closing the socket under it does the work.
             val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { deadline.cancel() } }
             try {

@@ -11,9 +11,9 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M7, formatted mail, on `m7/formatted-mail`. Then M8 (attachment list and download) and M9 (opening pictures,
-  sound and text files), up to Checkpoint 3.
-- **Done:** M0 to M6 and Checkpoint 2. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** M8, the list of attached files and their download, on `m8/attachments`. Text files already open. Then M9
+  (pictures and sound), up to Checkpoint 3.
+- **Done:** M0 to M7 and Checkpoint 2. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
   `ui/` has every screen, walked on a Light Phone III with invented mail. The author has then read real mail with it
   there, on Wi-Fi and on mobile data.
@@ -23,6 +23,11 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **How formatted mail is read:** long web addresses are the name of their site; a plain text that is mostly links gives way
   to the page beside it; a picture is its description in brackets; short table cells share a line; bold and headings are
   control characters inside the stored text (`Marks.kt`), which no message can send.
+- **How files are fetched:** a message's files are listed from its structure, which costs nothing. A tap fetches one file
+  in pieces of 128 KB, up to 10 MB, on its own connection, with `EXAMINE` and `BODY.PEEK`; waiting changes are not sent
+  with it. It lies in `filesDir/opened` under a number, never under its own name, and is deleted when its screen closes.
+  `dropFiles` clears what is left whenever the first screen is made, because the system can close the tool's window
+  without telling its screens.
 - **When the reading changes:** raise `TEXT_READER`, and texts already on the phone are fetched again at the next check.
 - **When a table changes:** raise the version in `MailDatabase` and add its step to `STEPS`. Phones in use hold real
   accounts. Run the step on a phone against a database made with the old tables before it is installed.
@@ -115,7 +120,8 @@ a sign-in is the exception, and ends with its screen.
 - **Home:** one row per account with its unread count among the listed messages. CHECK.
 - **Inbox:** 25 to 100 rows, then LOAD 25 MORE or one closing sentence. UNDO for eight seconds after an
   archive or a move to Trash.
-- **Message:** subject, sender, time, text with bold and headings. Five icons: read, flag, archive, Trash, next.
+- **Message:** subject, sender, time, text with bold and headings, then its files by name, kind and size. Five icons: read, flag, archive, Trash, next.
+- **File:** a text file as text, with its progress and CANCEL while it comes. Any other says to open it at a computer.
 - **Accounts, Add account:** Gmail or iCloud; type the app password, or scan a code made by
   `tools/account-code.sh`.
 
@@ -124,7 +130,8 @@ the list to 25. Reading a message leaves no trace on the server.
 
 ## What it cannot do, by construction
 
-Fetch on its own; list more than 100 messages; erase mail; open a link, an image or an attachment;
+Fetch on its own; list more than 100 messages; erase mail; open a link; load anything a message points to on the web;
+fetch an attached file without a tap, or one over 10 MB; save or share a file;
 compose or reply; talk to any host but `imap.gmail.com` and `imap.mail.me.com`; search; open any
 mailbox but INBOX.
 
@@ -141,7 +148,7 @@ mailbox but INBOX.
 - [x] **M5 Screens.**
 - [x] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
 - [x] **Checkpoint 2.** Read real mail on the phone. The author chose another round before any release.
-- [ ] **M7 Formatted mail.** *Gate:* templates and invented mail read well on the phone; a version 1 database is upgraded.
+- [x] **M7 Formatted mail.** *Gate:* templates and invented mail read well on the phone; a version 1 database is upgraded.
 - [ ] **M8 Attachment list and download.** One file at a time, on a tap, up to 10 MB, deleted when it is left.
 - [ ] **M9 Opening files.** Pictures, sound and text. PDF and video are left out.
 - [ ] **Checkpoint 3. Stop.** The author decides whether and how to submit.
