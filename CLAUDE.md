@@ -11,10 +11,14 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M2, decoding. Branch `m2/decoding`.
-- **Done:** M0 and M1. In M2: `mime/` decodes transfer encodings, character sets and encoded words, picks the
-  part to show, joins flowed text, turns HTML into text and formats senders and times.
-- **Next:** M3, session and sync. M2 is fuzzed and reviewed.
+- **Now:** Checkpoint 1. The engine is complete (M0 to M3); the author reviews it before any Android code.
+- **Done:** `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends queued changes, all on a plain
+  JVM. There is no storage and no screen yet: the tool still shows the scaffold's.
+- **Next:** M4, storage: Room, the Keystore, the repository. It must refuse to take back a change that a running
+  session has already picked up, and clear the last check time when a result says `reset`.
+- **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
+  servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
+  `imap/` or `sync/` is merged.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.
@@ -105,8 +109,8 @@ mailbox but INBOX.
 - [x] **M0 Scaffold.** Repo, docs, helper script, harness beside it.
 - [x] **M1 Reader and dialer.** *G1:* each reading rule has passing tests; the dialer refuses a trusted
   certificate for the wrong name, and its own name check refuses on its own.
-- [ ] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
-- [ ] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
+- [x] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
+- [x] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
 - [ ] **Checkpoint 1. Stop.** The author reviews before any Android code.
 - [ ] **M4 Data.** *G4:* Keystore round trip, TLS control and character-set table pass on the phone.
 - [ ] **M5 Screens.**

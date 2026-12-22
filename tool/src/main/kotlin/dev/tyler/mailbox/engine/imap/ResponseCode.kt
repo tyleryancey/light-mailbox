@@ -13,6 +13,9 @@ sealed interface ResponseCode {
     data object AuthenticationFailed : ResponseCode
     data object Unavailable : ResponseCode
 
+    /** The mailbox to copy or move to does not exist. */
+    data object TryCreate : ResponseCode
+
     /** A copy or a move happened. Which UIDs it gave out is of no use to this tool. */
     data object CopyUid : ResponseCode
     data class Other(val name: String) : ResponseCode
@@ -40,6 +43,7 @@ sealed interface ResponseCode {
                 "AUTHENTICATIONFAILED" -> AuthenticationFailed
                 "UNAVAILABLE" -> Unavailable
                 "COPYUID" -> CopyUid
+                "TRYCREATE" -> TryCreate
                 else -> null
             } ?: Other(name)
         }
