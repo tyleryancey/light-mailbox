@@ -16,11 +16,13 @@ interface MailStore {
     /** As sealed by [SecretStore]. */
     suspend fun secret(id: Long): ByteArray?
 
-    /** Replaces the mailbox by what [change] makes of it. Null, and nothing done, when the account is gone. */
-    suspend fun update(id: Long, change: (Mailbox) -> Write): Mailbox?
+    /**
+     * Replaces the mailbox by what [change] makes of it, and with it the password if [secret] is a new one. Null, and
+     * nothing done, when the account is gone.
+     */
+    suspend fun update(id: Long, secret: ByteArray? = null, change: (Mailbox) -> Write): Mailbox?
 
     /** Null when the account is already here. An id is never used again. */
     suspend fun add(account: Account, secret: ByteArray): Long?
-    suspend fun setSecret(id: Long, secret: ByteArray)
     suspend fun remove(id: Long)
 }

@@ -18,9 +18,10 @@ class FakeStore : MailStore {
     override suspend fun text(id: Long, uid: Long): String? = texts[id to uid].takeIf { read(id)?.messages?.any { it.uid == uid && it.body == BodyState.READY } == true }
     override suspend fun secret(id: Long): ByteArray? = secrets[id]
 
-    override suspend fun update(id: Long, change: (Mailbox) -> Write): Mailbox? {
+    override suspend fun update(id: Long, secret: ByteArray?, change: (Mailbox) -> Write): Mailbox? {
         val write = change(read(id) ?: return null)
         val after = write.mailbox
+        if (secret != null) secrets[id] = secret
         all.value = all.value.map { if (it.account.id == id) after else it }
         val kept = after.messages.map { id to it.uid }.toSet()
         texts.keys.removeAll { it.first == id && it !in kept }
@@ -35,8 +36,6 @@ class FakeStore : MailStore {
         all.value += Mailbox(account.copy(id = lastId), emptyList(), emptyList())
         return lastId
     }
-
-    override suspend fun setSecret(id: Long, secret: ByteArray) { secrets[id] = secret }
 
     override suspend fun remove(id: Long) {
         all.value = all.value.filterNot { it.account.id == id }

@@ -120,9 +120,12 @@ class MailRepository(
         val account = store.read(id)?.account ?: return AddResult.NotStored
         return signedIn(account.provider, account.address, password) { now, secret ->
             desk.withLock {
-                store.setSecret(id, secret)
-                store.update(id) { Write(it.copy(account = it.account.copy(loginName = now.loginName, problem = null, words = null))) }
+                store.update(id, secret) { Write(it.copy(account = it.account.copy(loginName = now.loginName, problem = null, words = null))) }
+                unsent.remove(id)
             }
+            loadingNow.update { if (it.isRunning(id)) it else it - id }
+            // Changes that waited for it go at once. CHECK may still be minutes away.
+            scope.launch { flush(id) }
             AddResult.Added(id)
         }
     }

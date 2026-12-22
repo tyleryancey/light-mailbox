@@ -26,6 +26,7 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine and the storing rules.
 - **On the phone:** the Keystore, the character sets, the certificate check and the store have been run on a Light Phone
   III in a build that is not in this repo. There, `MailRepositoryTest` runs against Room instead of `FakeStore`.
+  Not run there since a new password became part of `MailStore.update`.
 - **Not done:** the scanner has not read a real code from `tools/account-code.sh` yet.
 
 ## Purpose
