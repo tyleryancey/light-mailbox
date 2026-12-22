@@ -55,6 +55,17 @@ class BodyPlanTest {
         assertEquals("2 plain +0", chosen("(${text("PLAIN", 0)}${text("PLAIN", 50)} \"MIXED\")"), "an empty first part is passed over")
     }
 
+    /** Mail that starts with a photo often has a first part of nothing but line ends. */
+    @Test
+    fun aPartOfNothingButLineEndsIsPassedOver() {
+        fun plain(size: Int, lines: Int) = "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" $size $lines)"
+        val photo = "(\"IMAGE\" \"JPEG\" NIL NIL NIL \"BASE64\" 9000)"
+        assertEquals("3 plain +0", chosen("(${plain(4, 2)}$photo${plain(700, 9)} \"MIXED\")"), "two empty lines")
+        assertEquals("1 plain +0", chosen("(${plain(4, 1)}$photo${plain(700, 9)} \"MIXED\")"), "\"ok\" is a message")
+        assertEquals("1 plain +0", chosen("(${plain(4, 2)}$photo \"MIXED\")"), "when it is all there is")
+        assertEquals("2 html +0", chosen("(${plain(6, 3)}${text("HTML", 40)} \"ALTERNATIVE\")"), "beside HTML")
+    }
+
     @Test
     fun messagesWithoutText() {
         val envelope = "(NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL)"

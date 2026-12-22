@@ -16,6 +16,7 @@ class ShownTest {
         assertEquals("Ada L\u00f8v", shownSender(address("=?UTF-8?Q?Ada_L=C3=B8v?=", "ada", "example.com")), "decoded name")
         assertEquals("ada@example.com", shownSender(address(null, "ada", "example.com")), "no name")
         assertEquals("ada@example.com", shownSender(address(" \t ", "ada", "example.com")), "a blank one")
+        assertEquals("ada@example.com", shownSender(address("=?UTF-8?Q?=E2=80=8C?=", "ada", "example.com")), "one that cannot be seen")
         assertEquals("ada", shownSender(address(null, "ada", null)), "half an address")
         assertEquals("", shownSender(null), "nobody")
         assertEquals("ada@example.com", shownAddress(address("Bank", "ada", "example.com")), "the address itself")

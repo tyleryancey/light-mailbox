@@ -59,4 +59,12 @@ class MessageTextTest {
             assertTrue(whole.startsWith(text), "cut at $n: $text")
         }
     }
+
+    @Test
+    fun whatTheStructureSaidReachesEachStep() {
+        val delSp = BodyChoice(section = "1", isHtml = false, charset = null, encoding = "7bit", size = 9, flowed = true, delSp = true)
+        assertEquals("onetwo", of("one \r\ntwo", delSp).text, "DelSp")
+        val html = "x".repeat(10).toByteArray() + ByteArray(Limits.HTML_FETCH_BYTES - 16) { ' '.code.toByte() } + "&eacut".toByteArray()
+        assertEquals("xxxxxxxxxx", messageText(html, choice(isHtml = true, size = 999_999)).text, "that the HTML was cut")
+    }
 }

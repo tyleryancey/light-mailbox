@@ -48,19 +48,22 @@ private fun pick(part: Part): Part.Leaf? {
             "alternative" -> pickAlternative(part.children.mapNotNull(::pick))
             else -> {
                 val found = part.children.mapNotNull(::pick)
-                found.find { it.size > 0 } ?: found.firstOrNull()
+                found.find { !isBlank(it) } ?: found.firstOrNull()
             }
         }
         is Part.Message, is Part.Unknown -> null
     }
 }
 
+/** Nothing in it but line ends, which are two bytes each. */
+private fun isBlank(part: Part.Leaf): Boolean = part.size == 0L || (part.lines != null && part.size <= part.lines * 2)
+
 /** Plain text wins, unless it is only a stub that says to look at the HTML. */
 private fun pickAlternative(found: List<Part.Leaf>): Part.Leaf? {
     val plain = found.find { it.subtype == "plain" }
     val html = found.find { it.subtype == "html" }
     if (plain == null || html == null) return plain ?: html
-    val isStub = plain.size == 0L || (plain.size < STUB_BYTES && html.size > plain.size * STUB_FACTOR)
+    val isStub = isBlank(plain) || (plain.size < STUB_BYTES && html.size > plain.size * STUB_FACTOR)
     return if (isStub) html else plain
 }
 

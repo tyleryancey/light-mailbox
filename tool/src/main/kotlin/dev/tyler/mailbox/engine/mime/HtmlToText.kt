@@ -36,6 +36,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
 
     /** The first ">" at or after the last tag looked at, or -1 when there are no more. */
     private var nextClose = html.indexOf('>')
+    private var longLooks = 0
 
     fun read(): String {
         while (at < html.length) {
@@ -59,7 +60,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         }
         when {
             c == '\n' && inside?.pre == true -> breaks = minOf(breaks + 1, 2)
-            c.isWhitespace() || c.isISOControl() -> gap = true
+            isBlank(c) -> gap = true
             turnsTextAround(c) || isPadding(c) -> Unit
             isJoiner(c) -> joiner = c
             else -> show(c)
@@ -93,7 +94,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         }
         val name = html.substring(at + 1, end)
         val isClosed = end < html.length && html[end] == ';'
-        val code = if (name.startsWith("#")) numbered(name) else if (isClosed) HTML_ENTITIES[name] else null
+        val code = if (name.startsWith("#")) numbered(name) else HTML_ENTITIES[name]?.takeIf { isClosed || (it <= LAST_OLD_NAME && html.getOrNull(end) != '=') }
         if (code == null) {
             text('&')
             at += 1
@@ -139,7 +140,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
     private fun tag(nameFrom: Int, isEnd: Boolean) {
         val end = tagEnd(nameFrom)
         if (end < 0) {
-            if (html.length - at <= MAX_TAG) {
+            if (html.length - at <= MAX_TAG || (cut && nextClose < 0)) {
                 at = html.length
             } else {
                 text('<')
@@ -155,9 +156,18 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         if (isEnd) ended(name) else started(name, attributes)
     }
 
-    /** Where the tag closes, or -1. A ">" inside quotes does not count, unless the quote itself is never closed. */
+    /**
+     * Where the tag closes, or -1. A ">" inside quotes does not count, unless the quote itself is never closed. A tag
+     * can be very long when a picture is written into it, but one that is must have its quotes in order.
+     */
     private fun tagEnd(from: Int): Int {
-        val limit = minOf(html.length, at + MAX_TAG)
+        val near = tagEnd(from, minOf(html.length, at + MAX_TAG), needQuotes = false)
+        if (near >= 0 || nextClose < 0 || longLooks == LONG_LOOKS) return near
+        longLooks += 1
+        return tagEnd(from, html.length, needQuotes = true)
+    }
+
+    private fun tagEnd(from: Int, limit: Int, needQuotes: Boolean): Int {
         // Looked up once for all the tags in front of it, or many unfinished ones would each read to the limit.
         if (nextClose in 0 until from) nextClose = html.indexOf('>', from)
         if (nextClose < 0 || nextClose >= limit) return -1
@@ -174,7 +184,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
                 quote = c
             }
         }
-        return first
+        return if (needQuotes) -1 else first
     }
 
     private fun started(name: String, attributes: String) {
@@ -251,7 +261,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
                     rule.substringBefore(':').trim() to rule.substringAfter(':', "").substringBefore('!').trim()
                 }
                 val noHeight = isZero(rules["height"]) || isZero(rules["max-height"])
-                val size = rules["font-size"]
+                val size = rules["font-size"] ?: rules["font"]?.let(::sizeIn)
                 return Style(
                     isHidden = rules["display"] == "none" || (noHeight && rules["overflow"] == "hidden"),
                     // A share of nothing is still nothing.
@@ -259,11 +269,15 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
                 )
             }
 
+            /** The size in the short form, "bold 14px/20px Arial". A number with no unit is a weight, unless it is 0. */
+            private fun sizeIn(font: String): String? = font.split(' ', '/').find { SIZE.matches(it) }
+
             private fun isZero(value: String?): Boolean = value != null && ZERO.matches(value)
 
             private val STYLE = Regex("""(?:^|\s|["'])style\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))""", RegexOption.IGNORE_CASE)
             private val ZERO = Regex("""(?:0+(?:\.0*)?|\.0+)\s*(?:[a-z]+|%)?""")
-            private val RELATIVE = Regex("""%|em$|inherit""")
+            private val RELATIVE = Regex("""%|(?<!r)em$|inherit""")
+            private val SIZE = Regex("""[\d.]+(?:[a-z]+|%)|0""")
         }
     }
 
@@ -274,6 +288,12 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         /** The longest name has eight characters; the rest is room for zeros in front of a number. */
         const val MAX_REFERENCE = 16
         const val REPLACEMENT = 0xFFFD
+
+        /** Names up to here are older than the rule that a semicolon must follow, and are still written without. */
+        const val LAST_OLD_NAME = 255
+
+        /** Looks past [MAX_TAG] for the end of a tag. Each may read all the rest, so there are only so many. */
+        const val LONG_LOOKS = 16
         const val NONE = '\u0000'
 
         val RAW_TEXT = setOf("style", "script", "title")

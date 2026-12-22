@@ -14,7 +14,7 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Now:** M2, decoding. Branch `m2/decoding`.
 - **Done:** M0 and M1. In M2: `mime/` decodes transfer encodings, character sets and encoded words, picks the
   part to show, joins flowed text, turns HTML into text and formats senders and times.
-- **Next:** review of M2, then M3, session and sync.
+- **Next:** M3, session and sync. M2 is fuzzed and reviewed.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.

@@ -29,7 +29,8 @@ private fun decode(bytes: ByteArray, name: String, cut: Boolean, onError: Coding
     val decoder = Charset.forName(name).newDecoder().onMalformedInput(onError).onUnmappableCharacter(onError)
     val out = CharBuffer.allocate((bytes.size * decoder.maxCharsPerByte().toDouble()).toInt() + 16)
     if (decoder.decode(ByteBuffer.wrap(bytes), out, !cut).isError) return null
-    if (!cut) decoder.flush(out)
+    // Android's decoder reports a character broken off at the end only here.
+    if (!cut && decoder.flush(out).isError) return null
     out.flip()
     return out.toString()
 }

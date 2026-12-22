@@ -2,6 +2,7 @@ package dev.tyler.mailbox.engine.mime
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class Words2047Test {
 
@@ -56,5 +57,24 @@ class Words2047Test {
         assertEquals("a b c", words("a\r\n b\tc"), "folding")
         assertEquals("ab", words("=?UTF-8?Q?a=00=1Bb?=").replace(" ", ""), "control characters")
         assertEquals("invoice exe.pdf", words("=?UTF-8?Q?invoice_=E2=80=AEexe.pdf?="), "marks that turn text around")
+    }
+
+    @Test
+    fun nothingInvisibleIsLeft() {
+        for (mark in listOf("\u2066", "\u2069", "\u202a", "\u200e", "\u200f", "\u061c", "\u200b", "\u00ad", "\ufeff")) {
+            assertEquals("ab", decodeWords("a${mark}b".toByteArray()), "U+%04X".format(mark[0].code))
+        }
+        assertEquals("a b", decodeWords("a\u3164\u2800b".toByteArray()), "letters that are only blanks")
+        assertEquals("", decodeWords("\u200c \u200d".toByteArray()), "joiners with nothing to join")
+        assertEquals("\u0645\u06cc\u200c\u0634", decodeWords("\u0645\u06cc\u200c\u0634".toByteArray()), "a joiner inside a word is spelling")
+    }
+
+    @Test
+    fun hostileHeadersEndSoon() {
+        for (bad in listOf("=?ab ", "=?a?X?z", "=?a?Q?z", "=?", "=?=", "=?a?Q??=", "=?a?Q?a?= ")) {
+            val started = System.nanoTime()
+            words(bad.repeat(256 * 1024 / bad.length) + "?=")
+            assertTrue((System.nanoTime() - started) / 1_000_000 < 500, "256 KB of $bad")
+        }
     }
 }

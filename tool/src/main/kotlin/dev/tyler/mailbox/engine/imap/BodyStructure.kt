@@ -23,6 +23,8 @@ sealed class Part(
         val encoding: String,
         /** Bytes before decoding, as declared. */
         val size: Long,
+        /** Lines, which only a text has. */
+        val lines: Long?,
     ) : Part(section, type, subtype, disposition, hasFileName)
 
     class Multi(section: String, subtype: String, disposition: String?, hasFileName: Boolean, val children: List<Part>) :
@@ -90,7 +92,7 @@ private class StructureReader {
             return Part.Message(section, subtype, disposition, hasFileName, body)
         }
         val encoding = items[5].asText()?.lowercase() ?: "7bit"
-        return Part.Leaf(section, type, subtype, disposition, hasFileName, parameters, encoding, items[6].asNumber() ?: 0)
+        return Part.Leaf(section, type, subtype, disposition, hasFileName, parameters, encoding, items[6].asNumber() ?: 0, lines = if (extensions == 8) items[7].asNumber() else null)
     }
 
     private fun disposition(value: Value?): Pair<String?, Boolean> {

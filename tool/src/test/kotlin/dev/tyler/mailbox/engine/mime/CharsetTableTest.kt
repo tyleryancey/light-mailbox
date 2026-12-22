@@ -46,6 +46,7 @@ class CharsetTableTest {
         assertEquals("\u4e2d\u6587", decodeText(hex("D6 D0 CE C4"), "gb2312"), "Chinese")
         assertEquals("\u4e2d\u6587", decodeText(hex("A4 A4 A4 E5"), "big5"), "Chinese, traditional")
         assertEquals("\u65e5\u672c", decodeText(hex("1B 24 42 46 7C 4B 5C 1B 28 42"), "iso-2022-jp"), "Japanese")
+        assertEquals("\u65e5\u672c", decodeText(hex("C6 FC CB DC"), "euc-jp"), "Japanese on Unix")
         assertEquals("\ud55c\uae00", decodeText(hex("C7 D1 B1 DB"), "ks_c_5601-1987"), "Korean")
         assertEquals("\u041f\u0440", decodeText(hex("F0 D2"), "koi8-r"), "Russian")
         assertEquals("\u20ac", decodeText(hex("A4"), "iso-8859-15"), "euro")

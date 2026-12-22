@@ -24,6 +24,7 @@ class HtmlToTextTest {
     fun blocksBecomeLines() {
         assertEquals("a\nb\nc", text("<div>a</div><div>b</div>\n<div><div>c</div></div>"), "divisions")
         assertEquals("a\n\nb", text("<p>a</p>\n\n<p>b</p>"), "paragraphs")
+        assertEquals("a\n\nb\n\nc", text("a<blockquote>b</blockquote>c"), "a quotation")
         assertEquals("a\nb\n\nc", text("a<br>b<br/><br />c"), "breaks")
         assertEquals("a\n\nb", text("<div>a</div><div><br></div><div>b</div>"), "a blank line as Gmail writes it")
         assertEquals("a\nb", text("<div>a<br></div><div>b</div>"), "a break that ends a block shows nothing")
@@ -52,6 +53,10 @@ class HtmlToTextTest {
         assertEquals("' \u2014 \ud83d\ude00", text("&#39 &#x2014; &#X1F600;"), "decimal, hex, no semicolon")
         assertEquals("\ufffd\ufffd\ufffd", text("&#0;&#xD800;&#99999999999;"), "numbers that are no character")
         assertEquals(252, HTML_ENTITIES.size - 1, "HTML 4 has 252, and apos is one more")
+        // From Python's html.entities: each value times its name's place in the alphabet.
+        assertEquals(130779980L, HTML_ENTITIES.toSortedMap().values.withIndex().sumOf { (i, code) -> (i + 1L) * code }, "every one of them is right")
+        assertEquals("\u00a9 2026 A& B C", text("&copy 2026 A&amp B&nbsp C"), "the old ones also without their semicolon")
+        assertEquals("a&lt=3 &alpha b", text("a&lt=3 &alpha b"), "but not in the middle of an address, and not the newer ones")
         assertEquals(listOf(160, 255, 402, 8364, 9830, 34), listOf("nbsp", "yuml", "fnof", "euro", "diams", "quot").map { HTML_ENTITIES[it] }, "from each part of the table")
     }
 
@@ -77,6 +82,10 @@ class HtmlToTextTest {
             assertEquals("yes\nHi", text("<div style=\"$style\">yes</div>Hi"), style)
         val wrapper = "<table><tr><td style=\"font-size:0px;padding:20px\"> gap <div style=\"font-size:13px\">Your <b>order</b></div> gap </td></tr></table>"
         assertEquals("Your order", text(wrapper), "a child that sets the size again shows")
+        for (size in listOf("font:14px/20px Arial", "font: bold 1.2em Arial;font-size:12px", "font-size:1rem", "FONT:700 13pt x")) {
+            assertEquals("Intro\n\nshipped", text("<p>Intro</p><table><tr><td style=\"font-size:0\"><div style=\"$size\">shipped</div></td></tr></table>"), size)
+        }
+        assertEquals("Hi", text("<div style=\"font:0/0 a\">gone</div>Hi"), "the short form can hide too")
         assertEquals("no\n\nHi", text("<div data-style=\"display:none\">no</div><p>Hi</p>"), "another attribute")
         assertEquals("all of it", text("<div style=\"display:none\">all of it</div>"), "hidden text is better than none")
     }
@@ -86,9 +95,11 @@ class HtmlToTextTest {
         assertEquals("a < b and c <3", text("a < b and c <3"), "signs that open no tag")
         assertEquals("Hi there", text("Hi</span></table> there</p>"), "ends without a start")
         assertEquals("go on", text("<a href=\"x>go</a> on"), "a quote never closed")
-        val long = "<a ${"x".repeat(9_000)}>"
-        assertTrue(text("$long end").startsWith("<a xxx"), "a tag over 8 KB is text")
-        assertTrue(text("$long end").endsWith("> end"), "all of it")
+        val long = "<a href=\"${"x".repeat(9_000)}"
+        assertTrue(text("$long> end").startsWith("<a href=\"xxx"), "a quote still open after 8 KB: the tag is text")
+        assertTrue(text("$long> end").endsWith("> end"), "all of it")
+        assertEquals("Dear Ada\n\nYour balance", text("<p>Dear Ada</p><img src=\"data:image/png;base64,${"A".repeat(20_000)}\"><p>Your balance</p>"), "a picture written into its tag is not text")
+        assertEquals("Hi", text("Hi<img src=\"data:${"A".repeat(20_000)}", cut = true), "nor is one the fetch cut off")
         assertEquals("in\nout", text("<div>".repeat(5_000) + "in" + "</div>".repeat(5_000) + "out"), "nesting without end")
         val deep = "<div style=display:none>" + "<div>".repeat(300) + "a" + "</div>".repeat(300) + "b</div>"
         assertEquals("shown", text(deep + "shown"), "and still in step with what is hidden")
@@ -110,7 +121,7 @@ class HtmlToTextTest {
     /** Each of these once cost, or could cost, a look at all the rest for every few characters. */
     @Test
     fun hostileInputEndsSoon() {
-        val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"",
+        val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"", "<a \"'", "<a '\"<a ",
             "<b style=\"font-size:${"0".repeat(8_000)}!\">", "<b style=\"font-size:${"0".repeat(8_000)}-\">", "<b style${" ".repeat(8_000)}>",
         ).mapNotNull { bad ->
             val started = System.nanoTime()
@@ -119,5 +130,11 @@ class HtmlToTextTest {
             if (ms > 500) "${bad.take(40)} took $ms ms" else null
         }
         assertEquals(emptyList(), slow, "96 KB of each")
+    }
+
+    @Test
+    fun nothingTurnsTextAroundOrReadsPastTheCap() {
+        assertEquals("abc", text("a&#8238;b\u2067&#8206;c\u061c"), "direction marks")
+        assertEquals("start", text("start" + " ".repeat(96 * 1024) + "end"), "96 KB is read and no more")
     }
 }

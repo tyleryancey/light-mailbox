@@ -20,8 +20,9 @@ fun decodeWords(header: ByteArray): String {
         pending.reset()
     }
     var plainFrom = 0
+    val words = WordFinder(text)
     while (true) {
-        val word = nextWord(text, plainFrom) ?: break
+        val word = words.next(plainFrom) ?: break
         val between = text.substring(plainFrom, word.start)
         // White space between two words only separates them.
         if (pendingLabel == null || between.isNotBlank()) {
@@ -40,26 +41,31 @@ fun decodeWords(header: ByteArray): String {
 
 private class Word(val start: Int, val end: Int, val label: String, val bytes: ByteArray)
 
-/** The first encoded word at or after [from]. Its form is "=?", label, "?", B or Q, "?", text, "?=". */
-private fun nextWord(text: String, from: Int): Word? {
-    var start = text.indexOf("=?", from)
-    while (start >= 0) {
-        val labelEnd = text.indexOf('?', start + 2)
-        val textFrom = labelEnd + 3
-        // Without this end there is no word here and none further on.
-        val end = if (labelEnd < 0) -1 else text.indexOf("?=", textFrom)
-        if (end < 0) return null
-        val label = text.substring(start + 2, labelEnd)
-        if (label.length in 1..MAX_LABEL && label.none { it.isWhitespace() } && text[labelEnd + 2] == '?') {
-            val body = text.substring(textFrom, end).toByteArray(Charsets.ISO_8859_1)
-            when (text[labelEnd + 1]) {
-                'Q', 'q' -> return Word(start, end + 2, cleanLabel(label), decodeQ(body))
-                'B', 'b' -> return Word(start, end + 2, cleanLabel(label), decodeBase64(body))
+private class WordFinder(private val text: String) {
+    /** The last "?=" found. It serves every start in front of it, so a header of nothing but starts is read once. */
+    private var end = 0
+
+    /** The first encoded word at or after [from]. Its form is "=?", label, "?", B or Q, "?", text, "?=". */
+    fun next(from: Int): Word? {
+        var start = text.indexOf("=?", from)
+        while (start >= 0) {
+            val labelEnd = text.indexOf('?', start + 2)
+            val textFrom = labelEnd + 3
+            if (labelEnd >= 0 && end < textFrom) end = text.indexOf("?=", textFrom)
+            // Without an end there is no word here and none further on.
+            if (labelEnd < 0 || end < 0) return null
+            val label = text.substring(start + 2, labelEnd)
+            if (label.length in 1..MAX_LABEL && label.none { it.isWhitespace() } && text[labelEnd + 2] == '?') {
+                val body = text.substring(textFrom, end).toByteArray(Charsets.ISO_8859_1)
+                when (text[labelEnd + 1]) {
+                    'Q', 'q' -> return Word(start, end + 2, cleanLabel(label), decodeQ(body))
+                    'B', 'b' -> return Word(start, end + 2, cleanLabel(label), decodeBase64(body))
+                }
             }
+            start = text.indexOf("=?", start + 2)
         }
-        start = text.indexOf("=?", start + 2)
+        return null
     }
-    return null
 }
 
 /** Quoted-printable as RFC 2047 has it: an underscore is a space, and there are no lines. */
