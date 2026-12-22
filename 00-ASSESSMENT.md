@@ -4,6 +4,9 @@ Does this specific tool clear the SDK's technical bar and Light's approval bar? 
 v0.4.7 (`f42dc89`). "Probe" means a throwaway SDK tool run on a real Light Phone III (Android 14) in
 December 2026.
 
+**Status:** this assesses the design. The tool is under construction, and `CLAUDE.md` (State) says what
+exists. The controls listed below are what is being built, each to be proved by a test before it is relied on.
+
 ## Category, read first
 
 Email sits next to three watched categories at once.
@@ -58,7 +61,7 @@ The SDK's own libraries add `VIBRATE`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `REC
 ## Third-party dependency allow-list check
 
 None is added. No mail, MIME or HTML library is on the list, so the protocol and the decoding are
-written here, in Kotlin. Second implementations to test against live in a separate project.
+to be written here, in Kotlin. Second implementations to test against live in a separate project.
 
 ## Security and privacy
 

@@ -14,7 +14,8 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Now:** M0, scaffold. Branch `docs/plan-of-record`.
 - **Done:** repo created from SDK v0.4.7 (`f42dc89`); identity set; docs; `tools/account-code.sh`;
   `engine/Limits.kt` with the source test that guards the engine's rules.
-- **Next:** first pull request green, then the harness, then M1.
+  The harness, `light-mailbox-dev`, is a separate local project beside this one and compiles this engine.
+- **Next:** first pull request green, then M1.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.
 
@@ -67,7 +68,8 @@ serverPackage = "com.lightos"
  ui  (Compose, sdk:ui)  ->  data  (Room, Keystore)  ->  engine  (pure Kotlin)
 ```
 
-Under `tool/src/main/kotlin/dev/tyler/mailbox/engine/`:
+Under `tool/src/main/kotlin/dev/tyler/mailbox/engine/`. This is the layout being built; State says how far
+it has got:
 
 - `net/`: the dialer, the only user of `javax.net.ssl`; the certificate name check; the deadline.
 - `imap/`: wire, values, response codes, envelope, body structure, mailbox list, searches, session.
@@ -116,7 +118,8 @@ mailbox but INBOX.
 - `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` in every shell. `clean` is its own Gradle run.
 - No dependency beyond `:sdk:client`; `kotlin-test` only in tests. No new plugin, no hand-written
   manifest, no `.java`, no reflection. If the scan or the SDK refuses something, stop and report.
-- `engine/` imports no `android.*`, `androidx.*` or Compose. `EngineSourceTest` asserts it.
+- `engine/` imports no `android.*`, `androidx.*` or Compose, and only `net/Dialer.kt` opens a socket,
+  anywhere in the tool. `EngineSourceTest` asserts both.
 - Test first: see each test fail for the expected reason. `kotlin.test`, message last.
 - No test opens a connection to a mail server. Fixtures use `user@example.com` and `not-a-real-password`.
 - Everything here is public. No real address, count, UID or recording goes into the repo.

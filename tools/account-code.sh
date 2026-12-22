@@ -12,7 +12,9 @@
 # with the two values percent-encoded. Mailbox accepts at most 512 characters.
 
 set -u
-set +x
+# Whatever the caller's shell had switched on: no tracing, and nothing below is exported to qrencode.
+set +x +a
+unset provider address password payload
 LC_ALL=C
 export LC_ALL
 
@@ -73,4 +75,4 @@ printf '%s' "$payload" | qrencode -t ANSIUTF8 -o - || fail "qrencode could not d
 unset payload
 
 echo "In Mailbox: Accounts, Add account, SCAN A CODE."
-echo "This code holds your app password. Clear the terminal now: press Command-K, or run: clear"
+echo "This code holds your app password. Once it is scanned, clear the terminal: press Command-K, or run: clear"
