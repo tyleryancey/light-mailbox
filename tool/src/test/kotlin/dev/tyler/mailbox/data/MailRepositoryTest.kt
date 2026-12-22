@@ -7,6 +7,7 @@ import dev.tyler.mailbox.engine.net.Connection
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
 import dev.tyler.mailbox.engine.sync.PendingOp
+import java.security.ProviderException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -44,7 +45,8 @@ open class MailRepositoryTest {
 
     private class Key(var key: SecretKey? = null) : SecretKeys {
         override fun existing() = key
-        override fun create(): SecretKey = KeyGenerator.getInstance("AES").run { init(256); generateKey() }.also { key = it }
+        var isBroken = false
+        override fun create(): SecretKey = if (isBroken) throw ProviderException("no key store") else KeyGenerator.getInstance("AES").run { init(256); generateKey() }.also { key = it }
     }
 
     /** Each dial takes the next server. A test that dials once too often fails with "no connection". */
@@ -151,6 +153,14 @@ open class MailRepositoryTest {
         assertEquals(password, SecretStore(key).open(store.secret(id)!!), "stored")
     }
 
+    @Test
+    fun withoutAKeyNothingIsStored() = world {
+        key.isBroken = true
+        next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All").leaves())
+        assertIs<AddResult.NotStored>(repository.add(Provider.GMAIL, "user@example.com", password), "said")
+        assertEquals(emptyList(), store.readAll(), "no account without its password")
+    }
+
     // Check
 
     @Test
@@ -214,6 +224,29 @@ open class MailRepositoryTest {
         assertTrue(box.messages.first().seen, "read here, whatever the server still says")
         assertEquals(listOf(12L, 10L), box.shown(), "the archived one stays out of sight")
         assertEquals(listOf(12L to Change.MARK_READ, 11L to Change.ARCHIVE), box.changes(), "both still to be sent")
+        assertEquals(clock.at, box.account.lastCheckedAt, "and the check counts")
+    }
+
+    @Test
+    fun aSecondPressDuringACheckDoesNothing() = world {
+        account()
+        val server = gmail().opens(0).leaves()
+        servers.add { assertNotNull(repository.checking.value, "running"); runBlocking { repository.check() }; server.connection() }
+        repository.check()
+        assertEquals(2, dialled.size, "the sign-in and one check")
+        assertNull(repository.checking.value, "over")
+    }
+
+    @Test
+    fun aTextThatDidNotComeIsAskedForAgain() = world {
+        val id = account()
+        next(gmail().opens(1).lists(1, 12..12).on("UID FETCH 12 (BODYSTRUCTURE)", "TAG NO later").leaves())
+        repository.check()
+        assertEquals(BodyState.UNREADABLE, box(id).messages.single().body, "listed without it")
+        clock.pass(16 * 60)
+        next(gmail().opens(1).lists(1, 12..12).texts(12L..12L).leaves())
+        repository.check()
+        assertEquals("text 12", store.text(id, 12), "now it came")
     }
 
     // Changes
@@ -321,6 +354,17 @@ open class MailRepositoryTest {
         dialled.clear()
         repository.tap(id, 12, Change.FLAG)
         assertEquals(0 to 2, dialled.size to box(id).queue.size, "queued, not sent: enough refusals can lock an account")
+        next(gmail().opens(3, with = "SELECT").on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").lists(3, 10..12).leaves())
+        repository.check()
+        assertNull(box(id).account.problem, "a press of CHECK tries again, although the last good check is recent")
+    }
+
+    @Test
+    fun withNothingToSendTheKeyIsNotTouched() = world {
+        val id = checked()
+        key.key = null
+        repository.release(id)
+        assertEquals(null to 0, box(id).account.problem to dialled.size, "leaving a list is not a session")
     }
 
     // Load 25 more
@@ -351,6 +395,8 @@ open class MailRepositoryTest {
     fun aFailedLoadSaysWhyAndKeepsTheList() = world {
         val id = account()
         next(gmail().opens(32).lists(32, 108..132).texts(132L downTo 108L).leaves())
+        repository.loadMore(id)
+        assertEquals(1, dialled.size, "an empty list has nothing older")
         repository.check()
         repository.loadMore(id)
         assertEquals(Loading(id, Problem.NO_CONNECTION, null), repository.loading.value, "why")

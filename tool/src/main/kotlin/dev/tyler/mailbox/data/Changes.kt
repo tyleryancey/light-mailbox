@@ -89,7 +89,8 @@ private fun Mailbox.settled(settled: List<Settled>): Mailbox = settled.fold(this
         one.refusal == null && op.change.isMove -> box.copy(queue = queue, messages = box.messages.filterNot { it.uid == op.uid })
         one.refusal == null -> box.copy(queue = queue)
         else -> {
-            val isLast = queue.none { it.uid == op.uid && it.change.opposite == op.change }
+            // A later tap about the same thing stands, whichever way it went.
+            val isLast = queue.none { it.uid == op.uid && (it.change == op.change || it.change == op.change.opposite) }
             val back = op.change.opposite?.takeIf { isLast }
             box.copy(
                 queue = queue,
