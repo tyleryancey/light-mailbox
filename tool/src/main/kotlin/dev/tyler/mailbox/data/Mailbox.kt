@@ -1,0 +1,64 @@
+package dev.tyler.mailbox.data
+
+import dev.tyler.mailbox.engine.Limits
+import dev.tyler.mailbox.engine.Provider
+import dev.tyler.mailbox.engine.sync.BodyState
+import dev.tyler.mailbox.engine.sync.PendingOp
+import dev.tyler.mailbox.engine.sync.canUndo
+import java.time.Instant
+
+/** Why the last check brought nothing. With SAID, the words are the server's. */
+enum class Problem { NO_CONNECTION, NOT_SECURE, PASSWORD_REFUSED, PASSWORD_LOST, NO_ANSWER, UNREADABLE, SAID }
+
+/** What is known about an account, without its password. */
+data class Account(
+    val id: Long = 0,
+    val provider: Provider,
+    val address: String,
+    val loginName: String?,
+    val archive: String?,
+    val trash: String?,
+    val canArchive: Boolean,
+    val canTrash: Boolean,
+    val uidValidity: Long? = null,
+    /** How many messages were asked for: 25 after a check, and 25 more with each load. */
+    val depth: Int = Limits.LIST_STEP,
+    /** Nothing older than the last row is on the server. */
+    val isEnd: Boolean = false,
+    /** The last check that worked. */
+    val lastCheckedAt: Instant? = null,
+    val problem: Problem? = null,
+    /** From the server, to be shown: with SAID the reason, and without a problem a notice. */
+    val words: String? = null,
+    val changeRefused: Boolean = false,
+)
+
+/** One row. Its text is stored beside it and read only when the message is opened. */
+data class Message(
+    val uid: Long,
+    val sender: String,
+    val address: String,
+    val subject: String,
+    val receivedAt: Instant?,
+    val seen: Boolean,
+    val flagged: Boolean,
+    val readable: Boolean,
+    val body: BodyState,
+    val cut: Boolean,
+    val attachments: Int,
+)
+
+/** Everything stored for one account but the password and the texts. [messages] are newest first. */
+data class Mailbox(val account: Account, val messages: List<Message>, val queue: List<PendingOp>) {
+
+    /** A message is hidden for as long as its move is queued. If the move is taken back or refused, it is simply there again. */
+    val visible: List<Message> get() {
+        val leaving = queue.filter { it.change.isMove }.map { it.uid }.toSet()
+        return messages.filterNot { it.uid in leaving }
+    }
+
+    val unread: Int get() = visible.count { !it.seen }
+
+    /** The move that UNDO would take back: the latest one still held. */
+    fun undoable(now: Instant): PendingOp? = queue.lastOrNull { it.change.isMove && canUndo(listOf(it), it.uid, now) }
+}
