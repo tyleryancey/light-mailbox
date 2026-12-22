@@ -14,17 +14,19 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Now:** M6, the device pass. Branch `m6/device`.
 - **Done:** M0 to M5 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
-  `ui/` has every screen. They have been walked on a Light Phone III with invented mail only.
+  `ui/` has every screen, walked on a Light Phone III with invented mail. The author has then read real mail with it
+  there, on Wi-Fi and on mobile data.
 - **Decided on the phone (22 Dec 2026):** the Message bar is the five icons. Nothing connects for an account whose app
   password was refused until it has a new one.
-- **Next:** a real sign-in and a short live run by the author, then Checkpoint 2.
+- **Next:** Checkpoint 2. The author writes the opening of `README.md` and decides whether and how to submit.
+- **Known to be rough:** heavily formatted mail and marketing mail, as the design expected.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine and the storing rules.
 - **On the phone:** the Keystore, the character sets, the certificate check and the store have been run on a Light Phone
   III in a build that is not in this repo. There, `MailRepositoryTest` runs against Room instead of `FakeStore`.
-- **Not done:** no real account has been signed in to from this tool on a phone.
+- **Not done:** the scanner has not read a real code from `tools/account-code.sh` yet.
 
 ## Purpose
 

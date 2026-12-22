@@ -8,4 +8,4 @@
 - **Version:** 0.1.0 (versionCode 1)
 - **Permissions:** "android.permission.INTERNET", "android.permission.CAMERA"
 - **Build command:** `./gradlew :tool:assembleRelease`
-- **Testing notes:** TODO: to be written after the device pass. So far the screens have run on a Light Phone III with invented mail only.
+- **Testing notes:** Run on a Light Phone III. Every screen and every error sentence on Home was walked with invented mail from a stand-in server, including force-closing the tool during a check and during the eight seconds of UNDO. Then used with real mail, on Wi-Fi and on mobile data, with a change made in airplane mode and sent afterwards. Not tried yet: adding an account by scanning a real code.

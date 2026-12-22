@@ -1,15 +1,12 @@
 # Mailbox
 
-**Draft.** This is the case for the finished design. The tool is under construction. Its screens
-have run on a Light Phone III with invented mail; it has not yet read a real account there.
-
 ## Why this is a clean tool to vet
 
 Mailbox shows the newest messages in a Gmail or iCloud inbox as plain text, and only when asked: a finite,
 read-mostly mail reader.
 
-- **Not a feed, not infinite:** nothing is fetched until Check is pressed, and an account can be checked
-  once in fifteen minutes. Opening the tool fetches nothing. An inbox opens at 25 rows. Twenty-five older
+- **Not a feed, not infinite:** nothing is fetched until Check is pressed, and an account that was
+  checked can be checked again after fifteen minutes. Opening the tool fetches nothing. An inbox opens at 25 rows. Twenty-five older
   ones can be asked for at a time; at 100 the list ends in a sentence, and the next check returns it to 25.
   There is no background work, no notification and no badge.
 - **Not browser-adjacent:** native Compose. No WebView. HTML mail is reduced to text on the phone. No link
@@ -22,7 +19,7 @@ read-mostly mail reader.
   `RECEIVE_BOOT_COMPLETED` and `FOREGROUND_SERVICE` to every tool's manifest; this tool asks for none of them.
 - **Dependencies:** none beyond the SDK. The mail protocol and the text decoding are written in Kotlin in
   this repository.
-- **Data:** when you press Check or Load 25 more, or change a message, the phone opens one encrypted
+- **Data:** when you add an account, press Check or Load 25 more, or change a message, the phone opens one encrypted
   connection to `imap.gmail.com` or `imap.mail.me.com` and sends your address, an app password you made for
   this phone, and the commands to list, read and file your inbox. Nothing goes anywhere else. The app
   password is stored encrypted with a key held by the phone's secure hardware.
