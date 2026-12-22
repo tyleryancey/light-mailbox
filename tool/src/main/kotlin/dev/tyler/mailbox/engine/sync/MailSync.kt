@@ -21,6 +21,7 @@ import dev.tyler.mailbox.engine.mime.decodeWords
 import dev.tyler.mailbox.engine.mime.isMostlyAddresses
 import dev.tyler.mailbox.engine.mime.messageText
 import dev.tyler.mailbox.engine.mime.planBody
+import dev.tyler.mailbox.engine.mime.saysEnough
 import dev.tyler.mailbox.engine.mime.shownAddress
 import dev.tyler.mailbox.engine.mime.shownSender
 import dev.tyler.mailbox.engine.net.Connection
@@ -202,12 +203,12 @@ class MailSync(
             return found
         }
 
-        /** [page] is there when it was asked for instead. If it has no words, or did not come, the plain text will do. */
+        /** [page] is there when it was asked for instead. If it says less, or did not come, the plain text will do. */
         private fun body(plan: BodyPlan?, bytes: ByteArray?, page: ByteArray?): MessageBody {
             val attachments = plan?.attachments ?: 0
             val choice = plan?.choice
             if (plan == null || (choice != null && bytes == null)) return MessageBody(BodyState.UNREADABLE, "", cut = false, attachments)
-            val text = page?.let { messageText(it, plan.instead!!) }?.takeUnless { it.text.isBlank() } ?: choice?.let { messageText(bytes!!, it) }
+            val text = page?.let { messageText(it, plan.instead!!) }?.takeIf { saysEnough(it, bytes!!, choice!!) } ?: choice?.let { messageText(bytes!!, it) }
             // A page of nothing but pictures, or a message that is all subject.
             return if (text == null || text.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, attachments) else MessageBody(BodyState.READY, text.text, text.cut, attachments)
         }

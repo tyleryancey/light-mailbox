@@ -51,7 +51,9 @@ class BodyPlanTest {
         assertEquals("2", other(both), "two of the same")
         assertEquals("1.2", other("($both$pdf \"MIXED\")"), "deeper")
         assertEquals("2.1", other("(${text("PLAIN", 900)}(${text("HTML", 30_000)}$pdf \"RELATED\") \"ALTERNATIVE\")"), "with its pictures")
+        assertEquals("1.2", other("($both(\"TEXT\" \"CALENDAR\" NIL NIL NIL \"7BIT\" 5 1) \"ALTERNATIVE\")"), "in a choice within a choice")
         assertNull(other("(${text("PLAIN", 900)}${text("HTML", 30_000)} \"MIXED\")"), "one after the other are two texts")
+        assertNull(other("(${text("PLAIN", 900)}(${text("HTML", 30_000)} \"ALTERNATIVE\") \"MIXED\")"), "also when the second stands in a choice of its own")
         assertNull(other("(${text("PLAIN", 40)}${text("HTML", 30_000)} \"ALTERNATIVE\")"), "HTML was chosen already")
         assertNull(other(text("PLAIN", 900)), "there is none")
     }

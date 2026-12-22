@@ -47,7 +47,7 @@ private fun choice(part: Part.Leaf): BodyChoice {
 private fun pageBeside(part: Part, plain: Part.Leaf): Part.Leaf? {
     if (part !is Part.Multi) return null
     val found = if (part.subtype == "alternative") part.children.mapNotNull(::pick) else emptyList()
-    return if (plain in found) found.find { it.subtype == "html" } else part.children.firstNotNullOfOrNull { pageBeside(it, plain) }
+    return found.takeIf { plain in it }?.find { it.subtype == "html" } ?: part.children.firstNotNullOfOrNull { pageBeside(it, plain) }
 }
 
 private fun pick(part: Part): Part.Leaf? {

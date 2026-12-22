@@ -28,6 +28,10 @@ fun messageText(bytes: ByteArray, choice: BodyChoice): MessageText {
 /** Whether the text in [bytes] is little but links, so that the page beside it says more. */
 fun isMostlyAddresses(bytes: ByteArray, choice: BodyChoice): Boolean = isMostlyAddresses(decoded(bytes, choice))
 
+/** Whether [page] has at least half as many words as the plain text it would replace. Its pictures may hold the rest, undescribed. */
+fun saysEnough(page: MessageText, bytes: ByteArray, choice: BodyChoice): Boolean =
+    lettersIn(page.text).let { it > 0 && it * 2 >= lettersIn(decoded(bytes, choice)) }
+
 private fun isCut(bytes: ByteArray, choice: BodyChoice): Boolean = bytes.size >= choice.fetchBytes && choice.size != bytes.size.toLong()
 
 private fun decoded(bytes: ByteArray, choice: BodyChoice): String =

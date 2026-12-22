@@ -70,6 +70,24 @@ class MailSyncTest {
         server.finish()
     }
 
+    /** Mail made of pictures that nobody described has its words only in the plain text. */
+    @Test
+    fun aPageThatSaysLessDoesNotReplaceThePlainText() {
+        val both = "(${plainPart(900)}(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 9000 90) \"ALTERNATIVE\")"
+        val said = "Your flight BA123 is cancelled. Call 555-0100 to rebook.\r\n"
+        for (page in listOf("<img src=a><img src=b><a href=x>Unsubscribe</a>", "<img src=a> | <img src=b>")) {
+            val server = gmail().opens(1).on("FETCH 1:* $rowItems", row(1, 10)).on("UID FETCH 10 (BODYSTRUCTURE)", structure(1, 10, both))
+                .on("UID FETCH 10 (BODY.PEEK[1]<0.12288>)", body(1, 10, said + "https://example.com/${"a".repeat(150)}\r\n".repeat(3)))
+                .on("UID FETCH 10 (BODY.PEEK[2]<0.98304>)", body(1, 10, page, "2")).leaves()
+            assertTrue(done(sync(server).check(account(), deadline())).bodies.getValue(10).text.startsWith(said.trim()), page)
+            server.finish()
+        }
+        val server = gmail().opens(1).on("FETCH 1:* $rowItems", row(1, 10)).on("UID FETCH 10 (BODYSTRUCTURE)", structure(1, 10, both))
+            .on("UID FETCH 10 (BODY.PEEK[1]<0.12288>)", body(1, 10, "https://example.com/${"a".repeat(150)}\r\n".repeat(3)))
+            .on("UID FETCH 10 (BODY.PEEK[2]<0.98304>)", body(1, 10, "<img src=a> | <img src=b>", "2")).leaves()
+        assertEquals("example.com\nexample.com\nexample.com", done(sync(server).check(account(), deadline())).bodies.getValue(10).text, "neither has words, and a bar says less than a site")
+    }
+
     @Test
     fun aWholeCheck() {
         val server = gmail().opens(3)

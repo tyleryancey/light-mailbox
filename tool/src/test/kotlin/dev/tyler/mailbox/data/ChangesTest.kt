@@ -115,6 +115,8 @@ class ChangesTest {
         assertEquals(listOf(BodyState.READY, BodyState.READY, BodyState.UNREADABLE, BodyState.UNREADABLE), after.mailbox.messages.map { it.body }, "the old text of 8 stays")
         assertEquals(mapOf(9L to "nine"), after.texts, "the new one")
         assertEquals(setOf(9L), after.mailbox.haveText, "and 8 is asked for once more")
+        val nothing = known.afterCheck(listing(listOf(9L), bodies = mapOf(9L to MessageBody(BodyState.NONE, "", false, 0))), now).mailbox
+        assertEquals(BodyState.READY to setOf(9L), nothing.messages.single().body to nothing.haveText, "an answer without words hides nothing, and is not asked for at every check")
     }
 
     @Test
