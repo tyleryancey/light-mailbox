@@ -64,13 +64,25 @@ val Mailbox.canLoadMore: Boolean get() = messages.isNotEmpty() && !isRefused && 
 
 private val Mailbox.lastGoodCheck: Instant? get() = account.lastCheckedAt.takeIf { account.problem == null }
 
+/**
+ * The numbers say when a message came into this mailbox, and one that was archived and put back came twice. What people
+ * go by is the time beside it. One without a time stays below the message that came after it.
+ */
+private fun List<Message>.byTime(): List<Message> {
+    var time = Instant.MAX
+    return map { message -> message to (message.receivedAt ?: time).also { time = it } }.sortedByDescending { it.second }.map { it.first }
+}
+
 /** Everything stored for one account but the password and the texts. [messages] are newest first. */
 data class Mailbox(val account: Account, val messages: List<Message>, val queue: List<PendingOp>) {
 
-    /** A message is hidden for as long as its move is queued. If the move is taken back or refused, it is simply there again. */
+    /**
+     * The list as it is shown, by time. A message is hidden for as long as its move is queued. If the move is taken back
+     * or refused, it is simply there again.
+     */
     val visible: List<Message> get() {
         val leaving = queue.filter { it.change.isMove }.map { it.uid }.toSet()
-        return messages.filterNot { it.uid in leaving }
+        return messages.filterNot { it.uid in leaving }.byTime()
     }
 
     val unread: Int get() = visible.count { !it.seen }

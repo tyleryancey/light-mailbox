@@ -116,14 +116,27 @@ class WordsTest {
 
     @Test
     fun aListShowsWhoWhatAndWhen() {
-        val box = box(messages = listOf(message(9, seen = false, flagged = true), message(8, at = checkedAt.minusSeconds(86_400)), message(7, at = Instant.parse("2026-12-05T08:00:00Z")), message(6, at = null, subject = "", sender = ""), message(5, readable = false)))
+        val box = box(messages = listOf(message(9, seen = false, flagged = true), message(8, at = checkedAt.minusSeconds(86_400)), message(7, at = Instant.parse("2026-12-05T08:00:00Z")), message(6, at = null, subject = "", sender = ""), message(5, at = Instant.parse("2026-12-04T08:00:00Z"), readable = false)))
         val state = inbox(box)
         assertEquals("a1@example.com" to "Checked 9:42 AM", state.title to state.detail, "whose, and as of when")
         assertEquals(5L, state.uidValidity, "what its numbers belong to")
         assertEquals(InboxRow(9, "Ada", "Hi 9", "9:42", unread = true, flagged = true), state.rows.first(), "today")
-        assertEquals(listOf("9:42", "Wed", "Dec 5", "", "9:42"), state.rows.map { it.time }, "times")
+        assertEquals(listOf("9:42", "Wed", "Dec 5", "", "Dec 4"), state.rows.map { it.time }, "times")
         assertEquals("No sender" to "No subject", state.rows[3].run { sender to subject }, "nothing to show is said")
         assertEquals("This message couldn\u2019t be read." to "", state.rows[4].run { sender to subject }, "an unreadable row")
+    }
+
+    /** A message that was archived and put back gets a new, higher number, but keeps the time it came. */
+    @Test
+    fun aListIsInTheOrderOfItsTimes() {
+        fun at(uid: Long, minutesAgo: Long?) = message(uid, at = minutesAgo?.let { checkedAt.minusSeconds(it * 60) })
+        fun order(vararg messages: Message) = inbox(box(messages = messages.toList())).rows.map { it.uid }
+        val back = arrayOf(at(9, 30), at(8, 10), at(7, 20), at(6, 40))
+        assertEquals(listOf(8L, 7L, 9L, 6L), order(*back), "the one put back is where it was")
+        assertEquals(listOf(9L, 8L, 7L), order(at(9, 5), at(8, 5), at(7, 5)), "at the same moment, the later arrival first")
+        assertEquals(listOf(9L, 8L, 7L), order(at(9, 5), at(8, null), at(7, 20)), "one without a time stays beside its neighbour")
+        assertEquals(listOf(9L, 8L), order(at(9, null), at(8, 5)), "or at the top")
+        assertEquals(9L, messageState(box(messages = back.toList()), 7, zone, now)!!.next, "Next follows the list")
     }
 
     @Test
