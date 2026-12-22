@@ -8,7 +8,8 @@ import kotlin.test.assertTrue
 /**
  * Rules about the source itself. The engine must run on a plain JVM. Only the dialer opens a socket, so
  * the host name check has one place to be right, and nothing sets the separate SNI name that would
- * replace the checked name on Android. That the dialer asks for the check is for its own tests to show.
+ * replace the checked name on Android. A character set's label comes from a stranger's message, so only the
+ * table may turn one into a decoder. That the dialer asks for the check is for its own tests to show.
  */
 class EngineSourceTest {
 
@@ -20,6 +21,7 @@ class EngineSourceTest {
         val found = ArrayList<String>()
         if (SEPARATE_SNI.containsMatchIn(text)) found.add("$path sets or names the separate SNI list")
         if (SOCKETS.containsMatchIn(text) && path != enginePath + "net/Dialer.kt") found.add("$path uses sockets outside the dialer")
+        if (CHARSET_LOOKUP.containsMatchIn(text) && path != enginePath + "mime/CharsetTable.kt") found.add("$path looks up a character set outside the table")
         val isEngine = path.startsWith(enginePath) || ENGINE_PACKAGE.containsMatchIn(text)
         if (isEngine && PLATFORM.containsMatchIn(text)) found.add("$path names an Android or Compose package")
         return found
@@ -64,6 +66,15 @@ class EngineSourceTest {
     }
 
     @Test
+    fun aCharacterSetLookedUpOutsideTheTableIsCaught() {
+        for (line in listOf("Charset.forName(label)", "String(bytes, charset(label))", "Charset.isSupported(label)", "text.toByteArray(charset(name))")) {
+            assertEquals(1, violationsIn(enginePath + "mime/Words2047.kt", line).size, line)
+            assertEquals(emptyList(), violationsIn(enginePath + "mime/CharsetTable.kt", line), "the table may")
+        }
+        assertEquals(emptyList(), violationsIn(enginePath + "mime/BodyPlan.kt", "val charset: String? = parameters[\"charset\"]"), "a label is only a word")
+    }
+
+    @Test
     fun anEngineFileInAnotherFolderIsStillEngine() {
         val text = "package dev.tyler.mailbox.engine.imap\n\nimport android.util.Log\n"
         assertEquals(1, violationsIn("somewhere/else/Wire.kt", text).size, "judged by its package line too")
@@ -73,6 +84,7 @@ class EngineSourceTest {
         val PLATFORM = Regex("""\bandroidx?\.""")
         val SEPARATE_SNI = Regex("serverNames|SNIHostName|SNIServerName", RegexOption.IGNORE_CASE)
         val SOCKETS = Regex("""\bjavax?\.net\b""")
+        val CHARSET_LOOKUP = Regex("""\bCharset\.(forName|isSupported|availableCharsets)\b|\bcharset\(""")
         val ENGINE_PACKAGE = Regex("""(?m)^package dev\.tyler\.mailbox\.engine\b""")
     }
 }
