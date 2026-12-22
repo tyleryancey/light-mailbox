@@ -29,7 +29,7 @@ class WordsTest {
     private fun account(id: Long = 1, checked: Instant? = checkedAt, problem: Problem? = null, words: String? = null, refused: Boolean = false, isEnd: Boolean = false, depth: Int = 25) =
         Account(id, Provider.GMAIL, "a$id@example.com", null, "All", "Bin", true, true, 5, depth, isEnd, checked, problem, words, refused)
     private fun message(uid: Long, seen: Boolean = true, at: Instant? = checkedAt, flagged: Boolean = false, readable: Boolean = true, subject: String = "Hi $uid", sender: String = "Ada") =
-        Message(uid, sender, "ada@example.com", subject, at, seen, flagged, readable, BodyState.READY, false, 0)
+        Message(uid, sender, "ada@example.com", subject, at, seen, flagged, readable, BodyState.READY, false, 0, 0)
     private fun box(account: Account = account(), messages: List<Message> = listOf(message(3, seen = false), message(2), message(1)), queue: List<PendingOp> = emptyList()) = Mailbox(account, messages, queue)
     private fun op(uid: Long, change: Change, at: Instant = now) = PendingOp(uid, 5, change, at, if (change.isMove) at.plusSeconds(8) else at)
 

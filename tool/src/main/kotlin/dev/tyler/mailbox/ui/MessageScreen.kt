@@ -6,12 +6,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.viewModelScope
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -22,19 +28,22 @@ import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
+import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBarCenter
+import com.thelightphone.sdk.ui.designVerticalPxToSp
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.tyler.mailbox.data.MailRepository
 import dev.tyler.mailbox.data.openMail
+import dev.tyler.mailbox.engine.mime.readMarks
 import dev.tyler.mailbox.engine.sync.Change
-import java.time.Instant
-import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
+import java.time.Instant
+import java.time.ZoneId
 
 /** The message on screen, or that it is gone from the list. */
 sealed interface Shown {
@@ -104,8 +113,31 @@ private fun Letter(shown: Shown.Here) {
         Column(Modifier.fillMaxWidth().padding(vertical = 0.6f.gridUnitsAsDp()), Arrangement.spacedBy(0.75f.gridUnitsAsDp())) {
             LightText(message.subject, LightTextVariant.Subheading)
             LightText(listOf(message.address, message.time).filter { it.isNotEmpty() }.joinToString("\n"), LightTextVariant.Detail, lighten = true)
-            shown.text?.let { LightText(it, LightTextVariant.Paragraph) }
+            shown.text?.let { Words(it) }
             if (message.notes.isNotEmpty()) LightText(message.notes.joinToString("\n"), LightTextVariant.Detail, lighten = true)
         }
     }
 }
+
+/** The text of a message in the SDK's own paragraph style. LightText has one weight, and this needs two. */
+@Composable
+private fun Words(text: String) {
+    val marked = remember(text) { readMarks(text) }
+    val styled = remember(marked) {
+        buildAnnotatedString {
+            append(marked.text)
+            for (run in marked.runs) addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = if (run.isHeading) HEADING_SIZE else TextUnit.Unspecified), run.start, run.end)
+        }
+    }
+    val style = LightThemeTokens.typography.paragraph
+    BasicText(
+        styled,
+        style = style.copy(
+            color = LightThemeTokens.colors.content,
+            fontSize = style.fontSize.value.designVerticalPxToSp(),
+            lineHeight = style.lineHeight.value.designVerticalPxToSp(),
+        ),
+    )
+}
+
+private val HEADING_SIZE = 1.2.em

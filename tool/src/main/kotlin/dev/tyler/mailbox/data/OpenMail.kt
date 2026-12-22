@@ -18,7 +18,7 @@ private var opened: MailRepository? = null
 /** The one repository of this process. Two would mean two connections at once. */
 fun openMail(context: SealedLightContext): MailRepository = opened ?: synchronized(lock) {
     opened ?: MailRepository(
-        store = RoomStore(context.buildDatabase(MailDatabase::class.java, "mail.db")),
+        store = RoomStore(context.buildDatabase(MailDatabase::class.java, "mail.db") { addMigrations(*MailDatabase.STEPS) }),
         secrets = SecretStore(PhoneKeys()),
         dial = Dialer()::dial,
         clock = Clock.systemUTC(),

@@ -2,6 +2,7 @@ package dev.tyler.mailbox.data
 
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.imap.Targets
+import dev.tyler.mailbox.engine.mime.TEXT_READER
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
 import dev.tyler.mailbox.engine.sync.Flushed
@@ -28,7 +29,7 @@ class ChangesTest {
         uidValidity = 5, depth = depth, isEnd = false, lastCheckedAt = before, problem = problem,
     )
     private fun message(uid: Long, seen: Boolean = false, flagged: Boolean = false, body: BodyState = BodyState.READY, cut: Boolean = false, attachments: Int = 0) =
-        Message(uid, "Ada", "ada@example.com", "Hi $uid", before, seen, flagged, true, body, cut, attachments)
+        Message(uid, "Ada", "ada@example.com", "Hi $uid", before, seen, flagged, true, body, cut, attachments, TEXT_READER)
     private fun box(vararg uids: Long, queue: List<PendingOp> = emptyList(), account: Account = account()) = Mailbox(account, uids.map { message(it) }, queue)
     private fun op(uid: Long, change: Change, validity: Long = 5) = PendingOp(uid, validity, change, now, now)
 
@@ -102,6 +103,20 @@ class ChangesTest {
         assertEquals(BodyState.UNREADABLE, rows.getValue(12).body, "did not come, so it is asked for again")
         assertEquals(mapOf(10L to "ten"), write.texts, "only what can be read is a text")
         assertEquals(account().copy(archive = "Old", lastCheckedAt = now, words = "Look at this"), write.mailbox.account, "depth, time, reason, notice and target")
+    }
+
+    /** A text read by an older version is asked for again, but what comes must be better than what is here. */
+    @Test
+    fun aTextReadAgainReplacesTheOldOne() {
+        val known = Mailbox(account(), listOf(message(9), message(8), message(7, body = BodyState.UNREADABLE)).map { it.copy(reader = 0) }, emptyList())
+        assertEquals(emptySet(), known.haveText, "all are asked for again")
+        val bodies = mapOf(9L to MessageBody(BodyState.READY, "nine", false, 2), 8L to MessageBody(BodyState.UNREADABLE, "", false, 0), 7L to MessageBody(BodyState.UNREADABLE, "", false, 0))
+        val after = known.afterCheck(listing(listOf(9L, 8L, 7L, 6L), bodies = bodies), now)
+        assertEquals(listOf(BodyState.READY, BodyState.READY, BodyState.UNREADABLE, BodyState.UNREADABLE), after.mailbox.messages.map { it.body }, "the old text of 8 stays")
+        assertEquals(mapOf(9L to "nine"), after.texts, "the new one")
+        assertEquals(setOf(9L), after.mailbox.haveText, "and 8 is asked for once more")
+        val nothing = known.afterCheck(listing(listOf(9L), bodies = mapOf(9L to MessageBody(BodyState.NONE, "", false, 0))), now).mailbox
+        assertEquals(BodyState.READY to setOf(9L), nothing.messages.single().body to nothing.haveText, "an answer without words hides nothing, and is not asked for at every check")
     }
 
     @Test

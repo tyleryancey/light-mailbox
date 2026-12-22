@@ -29,6 +29,13 @@ class MessageTextTest {
     }
 
     @Test
+    fun longLinesOfSignsAndLongAddressesInPlainText() {
+        assertEquals("---\nHi\n---\n--\nb", of("${"*".repeat(40)}\nHi\n  ${"-".repeat(20)}  \n--\nb").text, "a rule fits the screen")
+        assertEquals("Go (example.com)", of("Go (https://example.com/${"a".repeat(9_000)})").text, "and an address leaves room for the words")
+        assertFalse(of("Go https://example.com/${"a".repeat(9_000)}").cut, "nothing was left out")
+    }
+
+    @Test
     fun keepsEightThousandCharacters() {
         val exact = of("x".repeat(Limits.TEXT_CHARS))
         assertEquals(Limits.TEXT_CHARS, exact.text.length, "exactly the limit")

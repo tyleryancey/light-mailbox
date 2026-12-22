@@ -18,25 +18,36 @@ class BodyChoice(
     val fetchBytes: Int get() = if (isHtml) Limits.HTML_FETCH_BYTES else Limits.PLAIN_FETCH_BYTES
 }
 
-/** [choice] is null when the message has nothing that can be shown as text. */
-class BodyPlan(val choice: BodyChoice?, val attachments: Int)
+/**
+ * [choice] is null when the message has nothing that can be shown as text. [instead] is the page beside a chosen plain
+ * text, for when that turns out to be little but links.
+ */
+class BodyPlan(val choice: BodyChoice?, val attachments: Int, val instead: BodyChoice? = null)
 
 /** Decides from the structure alone, before any content is fetched. */
 fun planBody(root: Part): BodyPlan {
     val leaf = pick(root)
-    val choice = leaf?.let {
-        val isHtml = it.subtype == "html"
-        BodyChoice(
-            section = it.section,
-            isHtml = isHtml,
-            charset = it.parameters["charset"],
-            encoding = it.encoding,
-            size = it.size,
-            flowed = !isHtml && it.parameters["format"].equals("flowed", ignoreCase = true),
-            delSp = it.parameters["delsp"].equals("yes", ignoreCase = true),
-        )
-    }
-    return BodyPlan(choice, countAttachments(root, leaf))
+    val page = leaf?.takeIf { it.subtype == "plain" }?.let { pageBeside(root, it) }
+    return BodyPlan(leaf?.let(::choice), countAttachments(root, leaf), page?.let(::choice))
+}
+
+private fun choice(part: Part.Leaf): BodyChoice {
+    val isHtml = part.subtype == "html"
+    return BodyChoice(
+        section = part.section,
+        isHtml = isHtml,
+        charset = part.parameters["charset"],
+        encoding = part.encoding,
+        size = part.size,
+        flowed = !isHtml && part.parameters["format"].equals("flowed", ignoreCase = true),
+        delSp = part.parameters["delsp"].equals("yes", ignoreCase = true),
+    )
+}
+
+private fun pageBeside(part: Part, plain: Part.Leaf): Part.Leaf? {
+    if (part !is Part.Multi) return null
+    val found = if (part.subtype == "alternative") part.children.mapNotNull(::pick) else emptyList()
+    return found.takeIf { plain in it }?.find { it.subtype == "html" } ?: part.children.firstNotNullOfOrNull { pageBeside(it, plain) }
 }
 
 private fun pick(part: Part): Part.Leaf? {
