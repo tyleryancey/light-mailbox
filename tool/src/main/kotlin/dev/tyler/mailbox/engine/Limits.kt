@@ -11,6 +11,9 @@ object Limits {
     /** Characters of text kept per message. */
     const val TEXT_CHARS = 8_000
 
+    /** Characters shown of a text file. */
+    const val FILE_CHARS = 20_000
+
     /** Bytes asked for of a plain part, and of an HTML part. */
     const val PLAIN_FETCH_BYTES = 12 * 1024
     const val HTML_FETCH_BYTES = 96 * 1024

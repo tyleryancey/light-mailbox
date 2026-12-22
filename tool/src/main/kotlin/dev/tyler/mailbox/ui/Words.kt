@@ -7,6 +7,7 @@ import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Problem
 import dev.tyler.mailbox.data.canLoadMore
+import dev.tyler.mailbox.data.isAboutPassword
 import dev.tyler.mailbox.data.isRefused
 import dev.tyler.mailbox.data.nextCheckAt
 import dev.tyler.mailbox.engine.Limits
@@ -244,6 +245,11 @@ fun sentence(result: Fetching): String? = when (result) {
     Fetching.NotStored -> "The phone couldn’t keep the file. It may be full."
     is Fetching.Failed -> sentence(result.problem, result.words)
 }
+
+fun canRepeat(result: Fetching): Boolean = result == Fetching.NotStored || (result is Fetching.Failed && !result.problem.isAboutPassword)
+
+/** [size] was worked out, so it is not believed to the last byte. */
+fun progress(bytes: Long, size: Long): String = "Getting the file\u2026" + if (bytes == 0L || size <= 0) "" else " ${minOf(99, bytes * 100 / size)}%"
 
 /** The kinds this tool can show. The others are named and left to a computer. */
 private val OPENED = setOf(FileKind.TEXT)

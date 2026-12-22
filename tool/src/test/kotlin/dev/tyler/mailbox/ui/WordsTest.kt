@@ -241,4 +241,15 @@ class WordsTest {
         assertEquals("This file is larger than 10 MB. Open this at a computer.", sentence(Fetching.TooLarge), "it was larger than it said")
         assertEquals(sentence(Problem.NO_CONNECTION, null), sentence(Fetching.Failed(Problem.NO_CONNECTION, null)), "as for a check")
     }
+
+    @Test
+    fun howFarAFileIs() {
+        assertEquals(listOf("Getting the file\u2026", "Getting the file\u2026 45%", "Getting the file\u2026 99%", "Getting the file\u2026"), listOf(progress(0, 1_000), progress(450, 1_000), progress(1_200, 1_000), progress(50, 0)), "never done before it is, and no guess without a size")
+    }
+
+    @Test
+    fun whenAFileIsWorthAnotherTry() {
+        val again = listOf(Fetching.NotStored, Fetching.Failed(Problem.NO_ANSWER, null), Fetching.Failed(Problem.PASSWORD_REFUSED, null), Fetching.Failed(Problem.PASSWORD_LOST, null), Fetching.Gone, Fetching.TooLarge)
+        assertEquals(listOf(true, true, false, false, false, false), again.map(::canRepeat), "not with a refused password, nor for one that is not there")
+    }
 }

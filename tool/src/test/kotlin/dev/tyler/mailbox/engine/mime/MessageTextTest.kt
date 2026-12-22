@@ -74,4 +74,16 @@ class MessageTextTest {
         val html = "x".repeat(10).toByteArray() + ByteArray(Limits.HTML_FETCH_BYTES - 16) { ' '.code.toByte() } + "&eacut".toByteArray()
         assertEquals("xxxxxxxxxx", messageText(html, choice(isHtml = true, size = 999_999)).text, "that the HTML was cut")
     }
+
+    @Test
+    fun aTextFileStaysAsItIs() {
+        fun shown(bytes: ByteArray, charset: String? = null, whole: Boolean = true) = fileText(bytes, charset, whole).let { it.text to it.cut }
+        val address = "https://example.com/${"a".repeat(60)}"
+        assertEquals("  a,b\n\n**************\n$address" to false, shown("  a,b\r\n\r\n**************\r\n$address\r\n".toByteArray()), "only its line ends change")
+        assertEquals("a  b\u20ac" to false, shown("a\tb\u20ac\u0001\u202e".toByteArray()), "nothing that cannot be drawn, or turns the rest around")
+        assertEquals("caf\u00e9" to false, shown("\uFEFFcaf\u00e9".toByteArray(Charsets.UTF_16LE)), "a table saved on a computer says itself what it is in")
+        assertEquals("caf\u00e9" to false, shown("caf\u00e9".toByteArray(Charsets.ISO_8859_1), "iso-8859-1"), "as the message said")
+        assertEquals(Limits.FILE_CHARS to true, shown("x".repeat(Limits.FILE_CHARS + 1).toByteArray()).let { it.first.length to it.second }, "a long one is cut")
+        assertEquals("caf" to true, shown("caf\u00e9".toByteArray().copyOf(4), whole = false), "and never through a letter")
+    }
 }

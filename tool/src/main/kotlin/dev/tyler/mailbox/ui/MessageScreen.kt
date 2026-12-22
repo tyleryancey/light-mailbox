@@ -86,7 +86,7 @@ class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, p
             onBack = { goBack() },
             bar = here?.message?.let { bar(it) } ?: emptyList(),
         ) {
-            if (here != null) Letter(here)
+            if (here != null) Letter(here) { row -> uidValidity?.let { validity -> navigateTo({ FileScreen(it, id, validity, here.message.uid, row) }) } }
         }
     }
 
@@ -105,7 +105,7 @@ class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, p
 }
 
 @Composable
-private fun Letter(shown: Shown.Here) {
+private fun Letter(shown: Shown.Here, onOpen: (FileRow) -> Unit) {
     val message = shown.message
     // Each message starts at its top.
     val scroll = remember(message.uid) { ScrollState(0) }
@@ -115,6 +115,7 @@ private fun Letter(shown: Shown.Here) {
             LightText(listOf(message.address, message.time).filter { it.isNotEmpty() }.joinToString("\n"), LightTextVariant.Detail, lighten = true)
             shown.text?.let { Words(it) }
             if (message.notes.isNotEmpty()) LightText(message.notes.joinToString("\n"), LightTextVariant.Detail, lighten = true)
+            if (message.files.isNotEmpty()) Column { for (row in message.files) FileLine(row) { onOpen(row) } }
         }
     }
 }
