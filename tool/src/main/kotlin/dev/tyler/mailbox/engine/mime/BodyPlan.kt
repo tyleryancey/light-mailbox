@@ -67,11 +67,17 @@ private fun pickAlternative(found: List<Part.Leaf>): Part.Leaf? {
     return if (isStub) html else plain
 }
 
-/** Parts that are attached or have a file name, without [shown]. What is inside a forwarded message is not counted. */
-private fun countAttachments(part: Part, shown: Part?): Int = when {
+/**
+ * Parts that are attached or have a file name, without [shown]. What is inside a forwarded message is not counted, nor
+ * are the pictures of a page: those come [withPage], in one "related" group. That a part calls itself "inline" says
+ * nothing, since phones send real photos so.
+ */
+private fun countAttachments(part: Part, shown: Part?, withPage: Boolean = false): Int = when {
     part === shown -> 0
-    part.disposition == "attachment" || part.hasFileName -> 1
-    part is Part.Multi -> part.children.sumOf { countAttachments(it, shown) }
+    part.disposition == "attachment" -> 1
+    withPage && part.type == "image" -> 0
+    part.hasFileName -> 1
+    part is Part.Multi -> part.children.sumOf { countAttachments(it, shown, withPage = part.subtype == "related") }
     else -> 0
 }
 
