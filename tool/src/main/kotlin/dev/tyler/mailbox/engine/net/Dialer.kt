@@ -10,6 +10,9 @@ import java.io.InterruptedIOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.cert.X509Certificate
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -33,11 +36,31 @@ class Dialer(
         val plain = Socket()
         deadline.guard(plain)
         try {
-            connect(plain, address(provider))
+            connect(plain, lookUp(provider, deadline))
             return secure(plain, provider.host)
         } catch (e: IOException) {
             closeQuietly(plain)
             throw if (deadline.expired) MailFailure.TimedOut(e) else e
+        }
+    }
+
+    /**
+     * Finding the server's address can take as long as the network likes and cannot be interrupted, so it runs on
+     * a thread of its own that the deadline can walk away from.
+     */
+    private fun lookUp(provider: Provider, deadline: Deadline): InetSocketAddress {
+        val lookup = FutureTask { address(provider) }
+        deadline.guard { lookup.cancel(false) }
+        Thread(lookup, "mailbox-lookup").apply { isDaemon = true }.start()
+        try {
+            return lookup.get()
+        } catch (e: CancellationException) {
+            throw MailFailure.NoConnection(e)
+        } catch (e: ExecutionException) {
+            throw MailFailure.NoConnection(e.cause)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw MailFailure.NoConnection(e)
         }
     }
 

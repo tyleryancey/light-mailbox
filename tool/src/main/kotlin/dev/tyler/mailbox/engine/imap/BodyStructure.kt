@@ -28,16 +28,22 @@ sealed class Part(
     class Multi(section: String, subtype: String, disposition: String?, hasFileName: Boolean, val children: List<Part>) :
         Part(section, "multipart", subtype, disposition, hasFileName)
 
-    /** A forwarded message. [body] is null when the server does not describe its inside. */
+    /** A part whose description cannot be read. It keeps its place, so that the numbers of the others hold. */
+    class Unknown(section: String) : Part(section, "", "", null, false)
+
+    /** A forwarded message. [body] is null when its inside is not described, or not readably. */
     class Message(section: String, subtype: String, disposition: String?, hasFileName: Boolean, val body: Part?) :
         Part(section, "message", subtype, disposition, hasFileName)
 }
 
 /** Null when the structure cannot be read or has too many parts: the message then has no text to show. */
-internal fun readBodyStructure(value: Value): Part? = StructureReader().whole(value, section = "")
+internal fun readBodyStructure(value: Value): Part? = StructureReader().run {
+    whole(value, section = "").takeIf { parts <= Limits.BODY_PARTS }
+}
 
 private class StructureReader {
-    private var parts = 0
+    var parts = 0
+        private set
 
     /** A whole message: a multipart's children are numbered from [section] itself, a single part is number 1 in it. */
     fun whole(value: Value, section: String): Part? {
@@ -57,7 +63,7 @@ private class StructureReader {
     private fun multipart(items: List<Value>, section: String): Part? {
         val bodies = items.takeWhile { it is Value.Group }
         val children = ArrayList<Part>()
-        for ((i, body) in bodies.withIndex()) children.add(part(body, child(section, i + 1)) ?: return null)
+        for ((i, body) in bodies.withIndex()) children.add(part(body, child(section, i + 1)) ?: Part.Unknown(child(section, i + 1)))
         val subtype = (items.getOrNull(bodies.size) as? Value.Text)?.latin1()?.lowercase() ?: return null
         val (disposition, named) = disposition(items.getOrNull(bodies.size + 2))
         return Part.Multi(section, subtype, disposition, named || hasName(parameters(items.getOrNull(bodies.size + 1)), "name"), children)
@@ -80,7 +86,7 @@ private class StructureReader {
         val (disposition, named) = disposition(items.getOrNull(extensions + 1))
         val hasFileName = named || hasName(parameters, "name")
         if (isMessage) {
-            val body = if (described) whole(items[8], section) ?: return null else null
+            val body = if (described) whole(items[8], section) else null
             return Part.Message(section, subtype, disposition, hasFileName, body)
         }
         val encoding = items[5].asText()?.lowercase() ?: "7bit"

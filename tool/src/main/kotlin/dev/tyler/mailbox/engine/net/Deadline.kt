@@ -2,8 +2,8 @@ package dev.tyler.mailbox.engine.net
 
 import java.io.Closeable
 import java.io.IOException
-import java.util.Timer
-import java.util.TimerTask
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * One time limit for one session. A blocked read does not notice that nobody is waiting any more; closing
@@ -64,10 +64,11 @@ class Deadline(
     }
 }
 
+/** Counts elapsed time. A java.util.Timer goes by the wall clock, which a phone corrects while it runs. */
 private fun onTimerThread(millis: Long, action: () -> Unit): Closeable {
-    val timer = Timer("mailbox-deadline", true)
-    timer.schedule(object : TimerTask() {
-        override fun run() = action()
-    }, millis)
-    return Closeable { timer.cancel() }
+    val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "mailbox-deadline").apply { isDaemon = true } }
+    timer.schedule(action, millis, TimeUnit.MILLISECONDS)
+    // What is scheduled still runs; the thread ends after it.
+    timer.shutdown()
+    return Closeable { timer.shutdownNow() }
 }

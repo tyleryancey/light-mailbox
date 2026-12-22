@@ -24,9 +24,12 @@ class Oversize(val prefix: String) : Response
 sealed interface Reply {
     val status: Status
 
-    /** The server said OK. [responses] is everything untagged that came before it. */
-    class Done(override val status: Status, val responses: List<Response>) : Reply
+    /** Everything untagged that came before [status], in order. News of other changes can arrive with any command. */
+    val responses: List<Response>
+
+    /** The server said OK. */
+    class Done(override val status: Status, override val responses: List<Response>) : Reply
 
     /** The server said NO or BAD. The stream is still in step, so the session can go on. */
-    class Refused(override val status: Status) : Reply
+    class Refused(override val status: Status, override val responses: List<Response>) : Reply
 }

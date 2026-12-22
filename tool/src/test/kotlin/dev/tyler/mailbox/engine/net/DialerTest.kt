@@ -76,9 +76,11 @@ class DialerTest {
     /** Keeps the socket the dialer made, so a test can see how it was set up. */
     private class Watching(private val real: SSLSocketFactory) : SSLSocketFactory() {
         lateinit var socket: SSLSocket
+        lateinit var plain: Socket
         var askedFor: String? = null
         override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
             askedFor = host
+            plain = s
             return real.createSocket(s, host, port, autoClose).also { socket = it as SSLSocket }
         }
         override fun getDefaultCipherSuites(): Array<String> = real.defaultCipherSuites
@@ -160,6 +162,40 @@ class DialerTest {
                     Dialer(factory(arrayOf(NoQuestions))) { address }.dial(Provider.ICLOUD, deadline)
                 }
             }
+        }
+    }
+
+    @Test
+    fun aRefusedConnectionIsClosed() {
+        for (factory in listOf(trusting("wrong-name"), factory(arrayOf(NoQuestions)))) {
+            val watching = Watching(factory)
+            serving("wrong-name") { address ->
+                Deadline(5_000).use { deadline ->
+                    assertFailsWith<MailFailure.TlsRefused>("refused") { Dialer(watching) { address }.dial(Provider.GMAIL, deadline) }
+                }
+            }
+            assertTrue(watching.plain.isClosed, "nothing is left open")
+        }
+    }
+
+    @Test
+    fun theDeadlineAndACancelEndASlowNameLookup() {
+        fun stuck(deadline: Deadline): MailFailure {
+            val release = java.util.concurrent.CountDownLatch(1)
+            val started = System.nanoTime()
+            try {
+                val dialer = Dialer(trusting("right-name")) { release.await(5, java.util.concurrent.TimeUnit.SECONDS); InetSocketAddress(loopback, 1) }
+                val failure = assertFailsWith<MailFailure>("no answer") { dialer.dial(Provider.GMAIL, deadline) }
+                assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000, "without waiting for the lookup")
+                return failure
+            } finally {
+                release.countDown()
+            }
+        }
+        Deadline(200).use { assertTrue(stuck(it) is MailFailure.TimedOut, "out of time") }
+        Deadline(30_000).use { deadline ->
+            thread(isDaemon = true) { Thread.sleep(200); deadline.cancel() }
+            stuck(deadline)
         }
     }
 

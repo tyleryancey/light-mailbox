@@ -73,8 +73,8 @@ class WireTest {
     }
 
     @Test
-    fun aBareLineFeedAndABlankLineAreForgiven() {
-        val reply = done(wire("\r\n* 3 EXISTS\n\r\na1 OK\n").command("X"))
+    fun aBlankLineIsForgiven() {
+        val reply = done(wire("\r\n* 3 EXISTS\r\n\r\na1 OK\r\n").command("X"))
         assertEquals("* 3 EXISTS", assertIs<Data>(reply.responses.single(), "data").text, "one data line")
     }
 
@@ -252,5 +252,59 @@ class WireTest {
         assertEquals("\"Deleted Messages\"", quoted("Deleted Messages"), "plain")
         assertEquals("\"a\\\\b\\\"c\"", quoted("a\\b\"c"), "backslash and quote are escaped")
         for (bad in listOf("a\r\nb", "caf\u00e9", "a\u0000b", "a\u007fb")) assertNull(quoted(bad), "cannot be quoted")
+    }
+
+    // Found in review
+
+    @Test
+    fun noOtherStatusHasALiteralEither() {
+        val wire = wire("+ send {5}\r\n* PREAUTH in {5}\r\n* BYE off {5}\r\n* 1 EXISTS\r\n")
+        assertIs<Continuation>(wire.read(), "a request for input")
+        assertEquals("in {5}", assertIs<Status>(wire.read(), "preauth").text, "preauth")
+        assertEquals("off {5}", assertIs<Status>(wire.read(), "bye").text, "bye")
+        assertEquals("* 1 EXISTS", assertIs<Data>(wire.read(), "still in step").text, "still in step")
+    }
+
+    @Test
+    fun whatArrivesInsideACommandIsKeptInOrderEvenWhenItIsRefused() {
+        val news = "* 30 EXPUNGE\r\n* 29 EXISTS\r\n* 4 FETCH (FLAGS ())\r\n"
+        val wire = wire(news + "a1 NO no room\r\n" + news + "a2 OK done\r\n")
+        for (reply in listOf(wire.command("NOOP"), wire.command("NOOP"))) {
+            assertEquals(listOf("* 30 EXPUNGE", "* 29 EXISTS", "* 4 FETCH (FLAGS ())"), reply.responses.map { assertIs<Data>(it).text }, "${reply.status.kind}")
+        }
+    }
+
+    @Test
+    fun onlyBothCharactersEndALine() {
+        val wire = wire("* 1 FETCH (ENVELOPE (NIL \"hi\na1 OK forged\"))\r\na1 OK real\r\n")
+        assertEquals("real", done(wire.command("NOOP")).status.text, "a line feed inside a subject is part of the subject")
+        assertEquals("* X {5}\r", assertIs<Data>(wire("* X {5}\r\r\n* 1 EXISTS\r\n").read(), "a stray return").text, "announces nothing")
+    }
+
+    @Test
+    fun aLiteralSizePaddedOutOfSightIsUnreadable() {
+        assertFailsWith<MailFailure.Unreadable>("not taken for text") { wire("* X {${"0".repeat(80)}3}\r\nabc\r\n").read() }
+        assertEquals("* X ${"0".repeat(80)}3", assertIs<Data>(wire("* X ${"0".repeat(80)}3\r\n").read(), "digits alone").text, "are only digits")
+        assertEquals("* X {3}5}", assertIs<Data>(wire("* X {3}\r\nabc5}\r\n").read(), "a brace after a literal").text, "announces nothing")
+    }
+
+    @Test
+    fun manyLinesOfOneResponseCountTogether() {
+        val wire = wire("* X " + ("y".repeat(60_000) + "{0}\r\n").repeat(9) + "\r\n* 1 EXISTS\r\n")
+        assertIs<Oversize>(wire.read(), "540 KB in lines, each allowed")
+        assertEquals("* 1 EXISTS", assertIs<Data>(wire.read(), "still in step").text, "still in step")
+    }
+
+    @Test
+    fun aLiteralThatWouldPassTheResponseCapIsNeverHeld() {
+        var largest = 0
+        val size = Limits.LITERAL_BYTES
+        val piece = "{$size}\r\n" + "z".repeat(size)
+        val input = object : java.io.FilterInputStream(ByteArrayInputStream(latin1("* X $piece$piece$piece\r\n"))) {
+            var literals = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (++literals > 1) largest = maxOf(largest, len) }
+        }
+        assertIs<Oversize>(Wire(input, ByteArrayOutputStream()).read(), "768 KB")
+        assertTrue(largest < size, "the second and third are read in small pieces: $largest")
     }
 }

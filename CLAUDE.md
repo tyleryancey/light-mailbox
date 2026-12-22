@@ -14,7 +14,7 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Now:** M1, reader and dialer. Branch `m1/reader`.
 - **Done:** M0, merged. In M1: `imap/` reads responses, values, codes, fetch data, envelopes, body
   structures, mailbox lists and searches; `net/` has the dialer, the name check and the deadline.
-- **Next:** fuzz the reader in the harness, review, pull request, then M2.
+- **Next:** M2, decoding. M1 is fuzzed and reviewed.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.

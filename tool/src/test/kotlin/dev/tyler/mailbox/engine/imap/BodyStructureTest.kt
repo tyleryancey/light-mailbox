@@ -17,7 +17,7 @@ class BodyStructureTest {
         null -> emptyList()
         is Part.Multi -> listOf(part) + part.children.flatMap(::parts)
         is Part.Message -> listOf(part) + parts(part.body)
-        is Part.Leaf -> listOf(part)
+        is Part.Leaf, is Part.Unknown -> listOf(part)
     }
 
     private fun sections(body: String): List<String> = parts(structure(body)).map { "${it.section} ${it.type}/${it.subtype}" }
@@ -101,7 +101,7 @@ class BodyStructureTest {
         assertNull(noEnvelope.body, "nothing inside")
         assertEquals(true, noEnvelope.hasFileName, "but a name")
         assertNull(structure("(\"MIXED\" (\"BOUNDARY\" \"x\") NIL NIL)"), "an empty multipart, as Gmail is known to send it")
-        for (bad in listOf("NIL", "()", "(\"TEXT\")", "\"TEXT\"", "((\"TEXT\" \"PLAIN\") \"MIXED\")", "(${leaf("TEXT", "PLAIN")})")) assertNull(structure(bad), bad)
+        for (bad in listOf("NIL", "()", "(\"TEXT\")", "\"TEXT\"", "(${leaf("TEXT", "PLAIN")})")) assertNull(structure(bad), bad)
     }
 
     @Test
@@ -109,5 +109,15 @@ class BodyStructureTest {
         fun flat(count: Int) = "(${leaf("IMAGE", "PNG").repeat(count)} \"MIXED\")"
         assertEquals(100, parts(assertNotNull(structure(flat(99)), "99 and their container")).size, "one hundred parts")
         assertNull(structure(flat(100)), "one hundred and one")
+    }
+
+    @Test
+    fun onePartThatCannotBeReadDoesNotCostTheOthers() {
+        val empty = "(\"MIXED\" (\"BOUNDARY\" \"x\") NIL NIL)"
+        val root = assertIs<Part.Multi>(structure("(${leaf("TEXT", "PLAIN")}$empty(\"TEXT\" \"HTML\")${leaf("IMAGE", "PNG")} \"MIXED\")"), "the whole")
+        assertEquals(listOf("1", "2", "3", "4"), root.children.map { it.section }, "numbers hold")
+        assertEquals(listOf("text", "", "", "image"), root.children.map { it.type }, "what could be read")
+        val message = "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 5 $envelope $empty 3)"
+        assertNull(assertIs<Part.Message>(structure(message), "a forwarded one").body, "with an unreadable inside")
     }
 }

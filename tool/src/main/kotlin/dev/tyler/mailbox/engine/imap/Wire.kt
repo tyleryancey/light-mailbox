@@ -53,7 +53,7 @@ class Wire(
             }
             if (response is Status && response.tag != null) {
                 if (response.tag != tag) throw MailFailure.Unreadable("a reply to another command")
-                return if (response.kind == StatusKind.OK) Reply.Done(response, responses) else Reply.Refused(response)
+                return if (response.kind == StatusKind.OK) Reply.Done(response, responses) else Reply.Refused(response, responses)
             }
             if (response is Status && response.kind == StatusKind.BYE && !leaving) throw MailFailure.ServerBye(response)
             held += weight(response)
@@ -112,8 +112,8 @@ class Wire(
     /** The size a line ends by announcing, as in "{12}" or "{12+}". */
     private fun literalAtEnd(tail: String): Long? {
         val digits = LITERAL_AT_END.find(tail)?.groupValues?.get(1) ?: return null
-        // Longer than this and no reading would ever reach the end of it.
-        if (digits.length > 18) throw MailFailure.Unreadable("an impossible literal")
+        // Longer than this and no reading would ever reach the end of it. Empty means its start is out of sight.
+        if (digits.length !in 1..18) throw MailFailure.Unreadable("an impossible literal")
         return digits.toLong()
     }
 
@@ -131,12 +131,14 @@ class Wire(
         while (true) {
             val b = input.read()
             if (b < 0) throw MailFailure.StreamEnded()
-            if (b == LF) break
+            // Only both characters end a line. A line feed alone could be a server's slip inside a quoted subject,
+            // and ending the line there would let a sender write the next one.
+            if (b == LF && length > 0 && last[((length - 1) % TAIL_BYTES).toInt()].toInt() == CR) break
             if (length < buffer.size) buffer[length.toInt()] = b.toByte()
             last[(length % TAIL_BYTES).toInt()] = b.toByte()
             length += 1
         }
-        if (length > 0 && last[((length - 1) % TAIL_BYTES).toInt()].toInt() == CR) length -= 1
+        length -= 1
         val over = length > Limits.LINE_BYTES
         val kept = String(buffer, 0, minOf(length, Limits.LINE_BYTES.toLong()).toInt(), Charsets.ISO_8859_1)
         if (!over) return Line(kept, kept.takeLast(TAIL_BYTES), over = false)
@@ -185,7 +187,7 @@ class Wire(
         const val PREFIX_CHARS = 512
         const val SKIP_BYTES = 8 * 1024
         const val OBJECT_BYTES = 64L
-        val LITERAL_AT_END = Regex("""\{(\d+)\+?\}$""")
+        val LITERAL_AT_END = Regex("""(?:\{(\d+)|^\d{19,})\+?\}\z""")
     }
 }
 
