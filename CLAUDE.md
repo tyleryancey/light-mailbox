@@ -11,15 +11,21 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** Checkpoint 2. Nothing is being built.
-- **Done:** M0 to M6. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** M7, formatted mail, on `m7/formatted-mail`. Then M8 (attachment list and download) and M9 (opening pictures,
+  sound and text files), up to Checkpoint 3.
+- **Done:** M0 to M6 and Checkpoint 2. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
   `ui/` has every screen, walked on a Light Phone III with invented mail. The author has then read real mail with it
   there, on Wi-Fi and on mobile data.
 - **Decided on the phone (22 Dec 2026):** the Message bar is the five icons. Nothing connects for an account whose app
   password was refused until it has a new one.
 - **Next:** the author writes the opening of `README.md` and decides whether and how to submit.
-- **Known to be rough:** heavily formatted mail and marketing mail, as the design expected.
+- **How formatted mail is read:** long web addresses are the name of their site; a plain text that is mostly links gives way
+  to the page beside it; a picture is its description in brackets; short table cells share a line; bold and headings are
+  control characters inside the stored text (`Marks.kt`), which no message can send.
+- **When the reading changes:** raise `TEXT_READER`, and texts already on the phone are fetched again at the next check.
+- **When a table changes:** raise the version in `MailDatabase` and add its step to `STEPS`. Phones in use hold real
+  accounts. Run the step on a phone against a database made with the old tables before it is installed.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.
@@ -109,7 +115,7 @@ a sign-in is the exception, and ends with its screen.
 - **Home:** one row per account with its unread count among the listed messages. CHECK.
 - **Inbox:** 25 to 100 rows, then LOAD 25 MORE or one closing sentence. UNDO for eight seconds after an
   archive or a move to Trash.
-- **Message:** subject, sender, time, plain text. Five icons: read, flag, archive, Trash, next.
+- **Message:** subject, sender, time, text with bold and headings. Five icons: read, flag, archive, Trash, next.
 - **Accounts, Add account:** Gmail or iCloud; type the app password, or scan a code made by
   `tools/account-code.sh`.
 
@@ -134,7 +140,11 @@ mailbox but INBOX.
   sign-in waits for the screens.
 - [x] **M5 Screens.**
 - [x] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
-- [ ] **Checkpoint 2. Stop.** The author decides whether and how to submit.
+- [x] **Checkpoint 2.** Read real mail on the phone. The author chose another round before any release.
+- [ ] **M7 Formatted mail.** *Gate:* templates and invented mail read well on the phone; a version 1 database is upgraded.
+- [ ] **M8 Attachment list and download.** One file at a time, on a tap, up to 10 MB, deleted when it is left.
+- [ ] **M9 Opening files.** Pictures, sound and text. PDF and video are left out.
+- [ ] **Checkpoint 3. Stop.** The author decides whether and how to submit.
 
 ## Standing rules
 
