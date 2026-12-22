@@ -5,6 +5,8 @@ import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.PendingOp
 import dev.tyler.mailbox.engine.sync.canUndo
+import dev.tyler.mailbox.engine.sync.dueAccounts
+import dev.tyler.mailbox.engine.sync.nextCheckAt
 import java.time.Instant
 
 /** Why the last check brought nothing. With SAID, the words are the server's. */
@@ -47,6 +49,14 @@ data class Message(
     val cut: Boolean,
     val attachments: Int,
 )
+
+/** Those that CHECK would connect to now. A check that failed starts no wait. */
+fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = dueAccounts(map { it.lastGoodCheck }, now).map(::get)
+
+/** When CHECK is next worth pressing, or null if it is now. */
+fun List<Mailbox>.nextCheckAt(now: Instant): Instant? = nextCheckAt(map { it.lastGoodCheck }, now)
+
+private val Mailbox.lastGoodCheck: Instant? get() = account.lastCheckedAt.takeIf { account.problem == null }
 
 /** Everything stored for one account but the password and the texts. [messages] are newest first. */
 data class Mailbox(val account: Account, val messages: List<Message>, val queue: List<PendingOp>) {

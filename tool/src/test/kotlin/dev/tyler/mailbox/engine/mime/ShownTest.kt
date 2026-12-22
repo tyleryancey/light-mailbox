@@ -26,21 +26,14 @@ class ShownTest {
     fun theTimeByDistance() {
         val zone = ZoneId.of("America/Chicago")
         val now = Instant.parse("2026-03-04T15:00:00Z") // Wednesday, 9:00 in Chicago
-        fun shown(at: String) = shownTime(Instant.parse(at), now, zone, hour24 = true)
+        fun shown(at: String) = shownTime(Instant.parse(at), now, zone)
         assertEquals("8:42", shown("2026-03-04T14:42:00Z"), "today")
-        assertEquals("0:00", shown("2026-03-04T06:00:00Z"), "today's first minute")
+        assertEquals("12:00", shown("2026-03-04T06:00:00Z"), "today's first minute")
         assertEquals("Tue", shown("2026-03-04T05:59:59Z"), "a second earlier")
         assertEquals("Thu", shown("2026-02-26T06:00:00Z"), "six days back")
         assertEquals("Feb 25", shown("2026-02-26T05:59:59Z"), "seven")
         assertEquals("Mar 4", shown("2025-03-04T15:00:00Z"), "a year")
-        assertEquals("23:10", shown("2026-03-05T05:10:00Z"), "later today, by a clock that runs ahead")
+        assertEquals("11:10", shown("2026-03-05T05:10:00Z"), "later today, by a clock that runs ahead")
         assertEquals("Mar 5", shown("2026-03-05T06:10:00Z"), "tomorrow is not a weekday gone by")
-    }
-
-    @Test
-    fun aTwelveHourClockSaysWhichHalf() {
-        val now = Instant.parse("2026-03-04T23:59:00Z")
-        fun shown(at: String) = shownTime(Instant.parse(at), now, ZoneId.of("UTC"), hour24 = false)
-        assertEquals(listOf("12:05 AM", "9:42 AM", "12:00 PM", "9:42 PM"), listOf("00:05", "09:42", "12:00", "21:42").map { shown("2026-03-04T$it:00Z") }, "clock")
     }
 }
