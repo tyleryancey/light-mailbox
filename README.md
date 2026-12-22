@@ -4,27 +4,25 @@ TODO: one paragraph, in your own words — what this tool does and who it's for.
 
 ## Screenshots
 
-TODO: device/emulator captures of the actual states a user sees.
+None yet; there are no screens to show.
 
 ## Install (sideload)
 
-TODO: download the latest release APK from [Releases](https://github.com/tyleryancey/light-mailbox/releases) and sideload it via Android Studio / adb, per the LightOS developer docs.
+There is no release yet.
 
 ## LP3 / LightOS compatibility
 
-TODO: state what was actually tested — emulator vs. physical Light Phone III, LightOS version. Tool ID: `dev.tyler.mailbox`.
+This tool has not yet run on a device or an emulator. It is under construction: the mail engine is being written and tested on a desktop JVM first, and the screens come after it. Tool ID: `dev.tyler.mailbox`. SDK: v0.4.7.
 
 ## Build from source
 
 ```
 git clone https://github.com/tyleryancey/light-mailbox.git
-cd $(basename tyleryancey/light-mailbox)
+cd light-mailbox
 ./gradlew :tool:assembleRelease
 ```
 
-TODO: run `grep -n 'maven.pkg.github.com' settings.gradle.kts`. If it prints a line, keep the next paragraph and delete this one. If it prints nothing, delete both: the build needs no token.
-
-Building against the SDK's GitHub Packages artifacts requires a GitHub token with `read:packages` scope, set as `GH_PACKAGES_USER`/`GH_PACKAGES_TOKEN` env vars or `gpr.user`/`gpr.key` in `local.properties`.
+The build needs JDK 17 and the Android SDK, and no token.
 
 ## Attribution
 
