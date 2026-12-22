@@ -65,6 +65,9 @@ class WordsTest {
         assertEquals(HomeButton("CHECK", true), home(box(), box(account(2, problem = Problem.NO_CONNECTION))).button, "one that failed can be tried at once")
         assertEquals(checkedAt.plusSeconds(900), home(box()).changesAt, "when to look again")
         assertNull(home(box(account(checked = null))).changesAt, "nothing to wait for")
+        val refused = box(account(2, checked = checkedAt.minusSeconds(3600), problem = Problem.PASSWORD_REFUSED))
+        assertEquals(HomeButton("CHECK AT 9:57", false), home(box(), refused).button, "a refused account is left out")
+        assertNull(home(refused).button, "and alone there is nothing to check: its row says what to do")
     }
 
     @Test
@@ -85,6 +88,9 @@ class WordsTest {
         val waiting = box(queue = listOf(op(3, Change.MARK_READ, now.minusSeconds(60))))
         assertEquals("1 change is waiting for a connection.", row(waiting).note, "one")
         assertEquals("2 changes are waiting for a connection.", row(waiting.copy(queue = waiting.queue + op(2, Change.FLAG))).note, "two")
+        val stuck = box(account(problem = Problem.PASSWORD_REFUSED), queue = waiting.queue)
+        assertEquals("Enter a new one in Accounts. 1 change is waiting for it.", row(stuck).note, "for a password")
+        assertEquals("Enter a new one in Accounts. 2 changes are waiting for it.", row(stuck.copy(queue = waiting.queue + op(2, Change.FLAG))).note, "two")
         assertNull(home(waiting, sending = 1).rows.single().note, "not while they are being sent")
         assertEquals("1 change is waiting for a connection.", home(waiting, sending = 2).rows.single().note, "another account's session does not take them along")
         assertNull(row(box(queue = listOf(op(3, Change.ARCHIVE)))).note, "a held move waits for its eight seconds, not for a connection")
@@ -110,14 +116,27 @@ class WordsTest {
 
     @Test
     fun aListShowsWhoWhatAndWhen() {
-        val box = box(messages = listOf(message(9, seen = false, flagged = true), message(8, at = checkedAt.minusSeconds(86_400)), message(7, at = Instant.parse("2026-12-05T08:00:00Z")), message(6, at = null, subject = "", sender = ""), message(5, readable = false)))
+        val box = box(messages = listOf(message(9, seen = false, flagged = true), message(8, at = checkedAt.minusSeconds(86_400)), message(7, at = Instant.parse("2026-12-05T08:00:00Z")), message(6, at = null, subject = "", sender = ""), message(5, at = Instant.parse("2026-12-04T08:00:00Z"), readable = false)))
         val state = inbox(box)
         assertEquals("a1@example.com" to "Checked 9:42 AM", state.title to state.detail, "whose, and as of when")
         assertEquals(5L, state.uidValidity, "what its numbers belong to")
         assertEquals(InboxRow(9, "Ada", "Hi 9", "9:42", unread = true, flagged = true), state.rows.first(), "today")
-        assertEquals(listOf("9:42", "Wed", "Dec 5", "", "9:42"), state.rows.map { it.time }, "times")
+        assertEquals(listOf("9:42", "Wed", "Dec 5", "", "Dec 4"), state.rows.map { it.time }, "times")
         assertEquals("No sender" to "No subject", state.rows[3].run { sender to subject }, "nothing to show is said")
         assertEquals("This message couldn\u2019t be read." to "", state.rows[4].run { sender to subject }, "an unreadable row")
+    }
+
+    /** A message that was archived and put back gets a new, higher number, but keeps the time it came. */
+    @Test
+    fun aListIsInTheOrderOfItsTimes() {
+        fun at(uid: Long, minutesAgo: Long?) = message(uid, at = minutesAgo?.let { checkedAt.minusSeconds(it * 60) })
+        fun order(vararg messages: Message) = inbox(box(messages = messages.toList())).rows.map { it.uid }
+        val back = arrayOf(at(9, 30), at(8, 10), at(7, 20), at(6, 40))
+        assertEquals(listOf(8L, 7L, 9L, 6L), order(*back), "the one put back is where it was")
+        assertEquals(listOf(9L, 8L, 7L), order(at(9, 5), at(8, 5), at(7, 5)), "at the same moment, the later arrival first")
+        assertEquals(listOf(9L, 8L, 7L), order(at(9, 5), at(8, null), at(7, 20)), "one without a time stays beside its neighbour")
+        assertEquals(listOf(9L, 8L), order(at(9, null), at(8, 5)), "or at the top")
+        assertEquals(9L, messageState(box(messages = back.toList()), 7, zone, now)!!.next, "Next follows the list")
     }
 
     @Test
@@ -134,6 +153,14 @@ class WordsTest {
         assertEquals("That\u2019s the newest 25." to LoadMore.OFFERED, end(box(messages = rows)), "more to load")
         assertEquals("That\u2019s the newest 25." to LoadMore.RUNNING, end(box(messages = rows), Loading(null, null)), "running")
         assertEquals("No connection. Nothing was loaded." to LoadMore.OFFERED, end(box(messages = rows), Loading(Problem.NO_CONNECTION, null)), "failed, and can be tried again")
+        assertEquals("That\u2019s the newest 25. The app password was refused." to null, end(box(account(problem = Problem.PASSWORD_REFUSED), rows)), "nothing more with that password")
+        assertEquals("That\u2019s the newest 25. The app password was refused." to null, end(box(account(problem = Problem.PASSWORD_REFUSED), rows), Loading(Problem.PASSWORD_REFUSED, null)), "the same if it was this that found out")
+        val refused = account(problem = Problem.PASSWORD_REFUSED)
+        assertEquals("That\u2019s everything in the inbox. The app password was refused.", end(box(refused.copy(isEnd = true), rows)).first, "a short list")
+        assertEquals("Nothing in the inbox. The app password was refused.", end(box(refused.copy(isEnd = true), emptyList())).first, "an empty one")
+        assertEquals("Nothing left here. The app password was refused.", end(box(refused, emptyList())).first, "one that was emptied: no check will bring more")
+        assertEquals("The app password was refused.", end(box(refused.copy(lastCheckedAt = null), emptyList())).first, "one never checked")
+        assertEquals("That\u2019s the newest 25." to LoadMore.OFFERED, end(box(account(problem = Problem.NO_ANSWER), rows)), "another problem may be over")
         assertEquals("That\u2019s the newest 100. Older mail is on a computer." to null, end(box(account(depth = 100), (1L..100L).map { message(it) })), "at the most")
         assertEquals("That\u2019s everything in the inbox." to null, end(box(account(isEnd = true))), "all of it")
         assertEquals("Nothing in the inbox." to null, end(box(account(isEnd = true), emptyList())), "empty")

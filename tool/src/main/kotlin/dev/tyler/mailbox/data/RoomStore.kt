@@ -15,10 +15,11 @@ class RoomStore(private val database: MailDatabase) : MailStore {
     override suspend fun text(id: Long, uid: Long): String? = mail.text(id, uid)
     override suspend fun secret(id: Long): ByteArray? = mail.secret(id)
 
-    override suspend fun update(id: Long, change: (Mailbox) -> Write): Mailbox? = database.withTransaction {
+    override suspend fun update(id: Long, secret: ByteArray?, change: (Mailbox) -> Write): Mailbox? = database.withTransaction {
         val before = read(id) ?: return@withTransaction null
         val write = change(before)
         val after = write.mailbox
+        if (secret != null) mail.setSecret(id, secret)
         if (after.account != before.account) mail.update(AccountUpdate(id, after.account.head()))
         if (after.messages != before.messages) {
             mail.keepOnly(id, after.messages.map { it.uid })
@@ -33,7 +34,6 @@ class RoomStore(private val database: MailDatabase) : MailStore {
     }
 
     override suspend fun add(account: Account, secret: ByteArray): Long? = mail.insert(AccountEntity(account.head(), secret)).takeIf { it > 0 }
-    override suspend fun setSecret(id: Long, secret: ByteArray) = mail.setSecret(id, secret)
     override suspend fun remove(id: Long) = mail.delete(id)
 
     private fun mailbox(rows: MailboxRows): Mailbox = Mailbox(

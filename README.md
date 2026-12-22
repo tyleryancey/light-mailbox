@@ -12,7 +12,7 @@ There is no release yet.
 
 ## LP3 / LightOS compatibility
 
-Under construction. Every screen has run on a Light Phone III, but only with invented mail from a stand-in server; the tool has not yet read a real account on the phone. Tool ID: `dev.tyler.mailbox`. SDK: v0.4.7.
+Runs on a Light Phone III, on Wi-Fi and on mobile data. It has not been released yet. It is made for letters, notices and receipts; heavily formatted mail and marketing mail come out rough, because everything is reduced to plain text. Adding an account by scanning a code has not been tried with a real code yet; typing the app password works. Tool ID: `dev.tyler.mailbox`. SDK: v0.4.7.
 
 ## Build from source
 

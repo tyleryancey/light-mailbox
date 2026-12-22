@@ -4,6 +4,7 @@ import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.PendingOp
+import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.canUndo
 import dev.tyler.mailbox.engine.sync.dueAccounts
 import dev.tyler.mailbox.engine.sync.nextCheckAt
@@ -50,21 +51,38 @@ data class Message(
     val attachments: Int,
 )
 
-/** Those that CHECK would connect to now. A check that failed starts no wait. */
-fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = dueAccounts(map { it.lastGoodCheck }, now).map(::get)
+/** Those that CHECK would connect to now. A check that failed starts no wait, but a refused password is not tried again. */
+fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = filterNot { it.isRefused }.let { all -> dueAccounts(all.map { it.lastGoodCheck }, now).map(all::get) }
 
-/** When CHECK is next worth pressing, or null if it is now. */
-fun List<Mailbox>.nextCheckAt(now: Instant): Instant? = nextCheckAt(map { it.lastGoodCheck }, now)
+/** When CHECK is next worth pressing, or null if it is now, or if it never is. */
+fun List<Mailbox>.nextCheckAt(now: Instant): Instant? = nextCheckAt(filterNot { it.isRefused }.map { it.lastGoodCheck }, now)
+
+/** Nothing connects for such an account until it has a new password: enough refusals can lock it. */
+val Mailbox.isRefused: Boolean get() = account.problem == Problem.PASSWORD_REFUSED
+
+val Mailbox.canLoadMore: Boolean get() = messages.isNotEmpty() && !isRefused && canLoadMore(account.depth, account.isEnd)
 
 private val Mailbox.lastGoodCheck: Instant? get() = account.lastCheckedAt.takeIf { account.problem == null }
+
+/**
+ * The numbers say when a message came into this mailbox, and one that was archived and put back came twice. What people
+ * go by is the time beside it. One without a time stays below the message that came after it.
+ */
+private fun List<Message>.byTime(): List<Message> {
+    var time = Instant.MAX
+    return map { message -> message to (message.receivedAt ?: time).also { time = it } }.sortedByDescending { it.second }.map { it.first }
+}
 
 /** Everything stored for one account but the password and the texts. [messages] are newest first. */
 data class Mailbox(val account: Account, val messages: List<Message>, val queue: List<PendingOp>) {
 
-    /** A message is hidden for as long as its move is queued. If the move is taken back or refused, it is simply there again. */
+    /**
+     * The list as it is shown, by time. A message is hidden for as long as its move is queued. If the move is taken back
+     * or refused, it is simply there again.
+     */
     val visible: List<Message> get() {
         val leaving = queue.filter { it.change.isMove }.map { it.uid }.toSet()
-        return messages.filterNot { it.uid in leaving }
+        return messages.filterNot { it.uid in leaving }.byTime()
     }
 
     val unread: Int get() = visible.count { !it.seen }

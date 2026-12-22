@@ -5,12 +5,13 @@ import dev.tyler.mailbox.data.Checking
 import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Problem
+import dev.tyler.mailbox.data.canLoadMore
+import dev.tyler.mailbox.data.isRefused
 import dev.tyler.mailbox.data.nextCheckAt
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.mime.shownTime
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
-import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.dueOps
 import java.time.Instant
 import java.time.ZoneId
@@ -53,6 +54,7 @@ fun homeState(boxes: List<Mailbox>, checking: Checking?, sending: Long?, now: In
                 },
                 note = when {
                     isHeld -> null
+                    problem == Problem.PASSWORD_REFUSED && waiting > 0 -> remedy(problem) + if (waiting == 1) " 1 change is waiting for it." else " $waiting changes are waiting for it."
                     problem != null -> remedy(problem)
                     account.changeRefused -> "The server refused that change. The message is as it was."
                     waiting > 0 && sending != account.id -> if (waiting == 1) "1 change is waiting for a connection." else "$waiting changes are waiting for a connection."
@@ -62,7 +64,7 @@ fun homeState(boxes: List<Mailbox>, checking: Checking?, sending: Long?, now: In
             )
         },
         button = when {
-            checking != null || boxes.isEmpty() -> null
+            checking != null || boxes.all { it.isRefused } -> null
             next == null -> HomeButton("CHECK", true)
             else -> HomeButton("CHECK AT ${next.format("h:mm", zone)}", false)
         },
@@ -115,7 +117,7 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
     val rows = box.visible
     val held = box.undoable(now)
     val more = when {
-        rows.isEmpty() || !canLoadMore(account.depth, account.isEnd) -> null
+        rows.isEmpty() || !box.canLoadMore -> null
         loading != null && loading.problem == null -> LoadMore.RUNNING
         else -> LoadMore.OFFERED
     }
@@ -140,11 +142,11 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
             more == LoadMore.OFFERED && loading?.problem != null -> sentence(loading.problem, loading.words) + " Nothing was loaded."
             more != null -> "That’s the newest ${rows.size}."
             rows.isNotEmpty() && account.isEnd -> "That’s everything in the inbox."
-            rows.isNotEmpty() -> "That’s the newest ${rows.size}. Older mail is on a computer."
+            rows.isNotEmpty() -> "That’s the newest ${rows.size}." + if (box.isRefused) "" else " Older mail is on a computer."
             account.lastCheckedAt == null -> ""
             account.isEnd -> "Nothing in the inbox."
-            else -> "Nothing left here. Older mail comes with the next check."
-        },
+            else -> "Nothing left here." + if (box.isRefused) "" else " Older mail comes with the next check."
+        }.let { end -> if (box.isRefused) "$end ${sentence(Problem.PASSWORD_REFUSED, null)}".trim() else end },
         more = more,
         undo = held?.let { Undo(it.uid, if (it.change == Change.ARCHIVE) "UNDO ARCHIVE" else "UNDO TRASH") },
         changesAt = held?.dueAt,

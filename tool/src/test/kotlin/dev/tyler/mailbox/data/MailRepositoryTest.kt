@@ -28,8 +28,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -61,13 +63,15 @@ open class MailRepositoryTest {
         val key = Key()
         val servers = ArrayDeque<() -> Connection>()
         val dialled = ArrayList<Provider>()
+        /** What went wrong in work that nobody waits for, a failed assertion in a server included. */
+        val lost = ArrayList<Throwable>()
         val timers = ArrayList<Pair<Long, CompletableDeferred<Unit>>>()
         var repository = start()
 
         /** As after the phone was switched off: only what is stored is left. */
         fun start() = MailRepository(
             store, SecretStore(key), { provider, deadline -> dialled.add(provider); (servers.removeFirstOrNull() ?: throw MailFailure.NoConnection(null))().also(deadline::guard) },
-            clock, CoroutineScope(Dispatchers.Unconfined), io, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
+            clock, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> lost.add(e) }), io, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
         )
 
         fun next(server: ScriptedServer) = server.also { servers.add(it::connection) }
@@ -87,7 +91,18 @@ open class MailRepositoryTest {
         }
     }
 
-    private fun world(test: suspend World.() -> Unit) = runBlocking { World().test() }
+    private fun world(test: suspend World.() -> Unit) = runBlocking {
+        val world = World()
+        try {
+            world.test()
+        } catch (e: Throwable) {
+            // Most likely what went wrong first.
+            world.lost.forEach(e::addSuppressed)
+            throw e
+        }
+        world.lost.firstOrNull()?.let { throw it }
+        Unit
+    }
 
     private fun auth(name: String) = "AUTHENTICATE PLAIN " + Base64.getEncoder().encodeToString("\u0000$name\u0000$password".toByteArray())
     private fun gmail(name: String = "user@example.com") = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth(name)).on("CAPABILITY", "* CAPABILITY MOVE ESEARCH")
@@ -102,6 +117,8 @@ open class MailRepositoryTest {
             .on("UID FETCH $set (BODY.PEEK[1]<0.12288>)", *uids.map { "* 1 FETCH (UID $it BODY[1]<0> \"text $it\")" }.toTypedArray())
     }
     private fun ScriptedServer.leaves() = on("LOGOUT", "* BYE bye")
+    private fun signsIn() = gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All", "* LIST (\\Trash) \"/\" Bin").leaves()
+    private fun refuses() = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no")
     private fun flush() = gmail().opens(3, with = "SELECT")
 
     private fun Mailbox.shown() = visible.map { it.uid }
@@ -169,7 +186,7 @@ open class MailRepositoryTest {
         val real = newStore()
         val full = object : MailStore by real {
             override suspend fun add(account: Account, secret: ByteArray): Long? = throw IllegalStateException("disk full")
-            override suspend fun setSecret(id: Long, secret: ByteArray) = throw IllegalStateException("disk full")
+            override suspend fun update(id: Long, secret: ByteArray?, change: (Mailbox) -> Write): Mailbox? = if (secret != null) throw IllegalStateException("disk full") else real.update(id, null, change)
         }
         World(store = full).run {
             fun lets() = next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All").leaves())
@@ -513,7 +530,7 @@ open class MailRepositoryTest {
     }
 
     @Test
-    fun aRefusedPasswordIsNotTriedAgainByATap() = world {
+    fun aRefusedPasswordIsNeverTriedAgain() = world {
         val id = checked()
         next(ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no"))
         repository.tap(id, 5, 12, Change.MARK_READ)
@@ -521,9 +538,114 @@ open class MailRepositoryTest {
         dialled.clear()
         repository.tap(id, 5, 12, Change.FLAG)
         assertEquals(0 to 2, dialled.size to box(id).queue.size, "queued, not sent: enough refusals can lock an account")
-        next(gmail().opens(3, with = "SELECT").on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").lists(3, 10..12).leaves())
+        clock.pass(16 * 60)
         repository.check()
-        assertNull(box(id).account.problem, "a press of CHECK tries again, although the last good check is recent")
+        store.update(id) { Write(it.copy(account = it.account.copy(isEnd = false))) }
+        repository.loadMore(id)
+        assertEquals(0, dialled.size, "nor by CHECK, nor by LOAD 25 MORE")
+        next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All", "* LIST (\\Trash) \"/\" Bin").leaves())
+        next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").leaves())
+        assertIs<AddResult.Added>(repository.changePassword(id, password), "until there is a new one")
+        next(gmail().opens(3).lists(3, 10..12).leaves())
+        repository.check()
+        assertEquals(Triple(null, 0, clock.at), box(id).run { Triple(account.problem, queue.size, account.lastCheckedAt) }, "then all of it works")
+    }
+
+    @Test
+    fun aRefusedAccountDoesNotHoldUpTheOthers() = world {
+        val other = account("b@example.com")
+        val refused = account()
+        store.update(refused) { Write(it.copy(account = it.account.copy(problem = Problem.PASSWORD_REFUSED))) }
+        dialled.clear()
+        val server = gmail("b@example.com").opens(0).leaves()
+        servers.add { assertEquals(Checking(other, emptyList()), repository.checking.value, "the refused one is not next"); server.connection() }
+        repository.check()
+        assertEquals(1, dialled.size, "one connection")
+        assertEquals(clock.at, box(other).account.lastCheckedAt, "for the other")
+    }
+
+    /** The refusal comes to light while a check already waits for the line. */
+    @Test
+    fun aCheckThatWaitsLearnsOfARefusal() = world {
+        val id = checked()
+        clock.pass(16 * 60)
+        val check = Thread { runBlocking { repository.check() } }.also { it.setUncaughtExceptionHandler { _, e -> lost.add(e) } }
+        var waited = false
+        servers.add {
+            check.start()
+            val end = System.nanoTime() + 2_000_000_000
+            while (!waited && System.nanoTime() < end) waited = repository.checking.value != null
+            ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no").connection()
+        }
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        check.join(2_000)
+        assertTrue(waited, "a check was waiting")
+        assertEquals(Problem.PASSWORD_REFUSED, box(id).account.problem, "refused")
+        assertEquals(1 to null, dialled.size to repository.checking.value, "the check ends without connecting")
+    }
+
+    @Test
+    fun aLoadThatWaitsLearnsOfARefusal() = world {
+        val id = checked()
+        store.update(id) { Write(it.copy(account = it.account.copy(isEnd = false))) }
+        val load = Thread { runBlocking { repository.loadMore(id) } }.also { it.setUncaughtExceptionHandler { _, e -> lost.add(e) } }
+        var waited = false
+        servers.add {
+            load.start()
+            val end = System.nanoTime() + 2_000_000_000
+            while (!waited && System.nanoTime() < end) waited = repository.loading.value[id] != null
+            refuses().connection()
+        }
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        load.join(2_000)
+        assertTrue(waited, "a load was waiting")
+        assertEquals(Triple(1, Problem.PASSWORD_REFUSED, null), Triple(dialled.size, box(id).account.problem, repository.loading.value[id]), "it ends without connecting")
+    }
+
+    /** With the last good check so recent, CHECK is still minutes away. */
+    @Test
+    fun aNewPasswordSendsWhatWaitedForIt() = world {
+        val id = checked()
+        next(refuses())
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        assertEquals(1, box(id).queue.size, "waiting")
+        next(signsIn())
+        next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Seen)").leaves())
+        assertIs<AddResult.Added>(repository.changePassword(id, password), "taken")
+        assertEquals(0 to 3, box(id).queue.size to dialled.size, "sent at once")
+        next(signsIn())
+        repository.changePassword(id, password)
+        assertEquals(4, dialled.size, "with nothing waiting it only signs in")
+    }
+
+    @Test
+    fun aNewPasswordClearsWhatTheOldOneCaused() = world {
+        val id = checked()
+        store.update(id) { Write(it.copy(account = it.account.copy(isEnd = false))) }
+        next(refuses())
+        repository.loadMore(id)
+        assertEquals(Loading(Problem.PASSWORD_REFUSED, null), repository.loading.value[id], "said")
+        next(signsIn())
+        repository.changePassword(id, password)
+        assertNull(repository.loading.value[id], "and no longer true")
+    }
+
+    /** In two writes, a crash between them would leave the good password in an account that nothing connects for. */
+    @Test
+    fun aNewPasswordIsOneWrite() = runBlocking<Unit> {
+        val real = newStore()
+        val writes = ArrayList<Pair<Boolean, Problem?>>()
+        val watched = object : MailStore by real {
+            override suspend fun update(id: Long, secret: ByteArray?, change: (Mailbox) -> Write): Mailbox? = real.update(id, secret, change).also { writes.add((secret != null) to it?.account?.problem) }
+        }
+        World(store = watched).run {
+            val id = account()
+            store.update(id) { Write(it.copy(account = it.account.copy(problem = Problem.PASSWORD_REFUSED))) }
+            writes.clear()
+            next(signsIn())
+            repository.changePassword(id, password)
+            assertEquals(listOf<Pair<Boolean, Problem?>>(true to null), writes, "the password, and that it is no longer refused")
+        }
     }
 
     @Test
