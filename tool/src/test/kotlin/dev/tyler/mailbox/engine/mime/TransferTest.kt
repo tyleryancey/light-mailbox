@@ -69,6 +69,16 @@ class TransferTest {
         assertNull(decodeTransfer("x-uuencode", bytes("A")), "an encoding nobody here can read")
     }
 
+    /** What waits for its end is in memory, so nobody may make it wait for ever. */
+    @Test
+    fun littleIsHeldBack() {
+        for (sign in listOf(" ", "=", "\r", "=A", "= \t")) {
+            val decoder = assertNotNull(TransferDecoder.of("quoted-printable"), "a decoder")
+            repeat(40) { decoder.next(sign.repeat(30_000).toByteArray()) }
+            assertTrue(decoder.rest().size <= 4_096, "of ${sign.toByteArray().toList()}")
+        }
+    }
+
     /** A file comes in pieces, cut anywhere. */
     @Test
     fun piecesGiveTheSameAsTheWhole() {

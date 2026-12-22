@@ -139,7 +139,12 @@ private class QuotedPrintableDecoder : TransferDecoder {
             else if (end > 1 && bytes[end - 2].toInt() == EQUALS) end -= 2
             else break
         }
-        return end
+        // No honest line has that many. Whatever it is, it is not kept until it ends.
+        return if (bytes.size - end > MOST_HELD) bytes.size else end
+    }
+
+    private companion object {
+        const val MOST_HELD = 4 * 1024
     }
 }
 
