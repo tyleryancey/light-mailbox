@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewModelScope
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -116,7 +117,7 @@ private fun TextFile(text: MessageText) {
 @Composable
 fun FileLine(row: FileRow, onOpen: () -> Unit) {
     Column((if (row.canOpen) Modifier.lightClickable(onClick = onOpen) else Modifier).fillMaxWidth().padding(vertical = 0.5f.gridUnitsAsDp())) {
-        LightText(row.name, LightTextVariant.Copy, lighten = !row.canOpen)
+        LightText(row.name, LightTextVariant.Copy, lighten = !row.canOpen, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (row.detail.isNotEmpty()) LightText(row.detail, LightTextVariant.Detail, lighten = true)
     }
 }

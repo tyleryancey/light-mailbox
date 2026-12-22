@@ -75,6 +75,14 @@ class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, p
     override val viewModelClass: Class<MessageViewModel> get() = MessageViewModel::class.java
     override fun createViewModel() = MessageViewModel(openMail(lightContext), id, uidValidity, uid)
 
+    /** Kept here, since what is only remembered in the content is gone after a file was opened. Each message starts at its top. */
+    private var place = uid to ScrollState(0)
+
+    private fun placeIn(uid: Long): ScrollState {
+        if (place.first != uid) place = uid to ScrollState(0)
+        return place.second
+    }
+
     @Composable
     override fun Content() {
         val state by viewModel.state.collectAsState()
@@ -86,7 +94,7 @@ class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, p
             onBack = { goBack() },
             bar = here?.message?.let { bar(it) } ?: emptyList(),
         ) {
-            if (here != null) Letter(here) { row -> uidValidity?.let { validity -> navigateTo({ FileScreen(it, id, validity, here.message.uid, row) }) } }
+            if (here != null) Letter(here, placeIn(here.message.uid)) { row -> uidValidity?.let { validity -> navigateTo({ FileScreen(it, id, validity, here.message.uid, row) }) } }
         }
     }
 
@@ -105,11 +113,9 @@ class MessageScreen(sealedActivity: SealedLightActivity, private val id: Long, p
 }
 
 @Composable
-private fun Letter(shown: Shown.Here, onOpen: (FileRow) -> Unit) {
+private fun Letter(shown: Shown.Here, place: ScrollState, onOpen: (FileRow) -> Unit) {
     val message = shown.message
-    // Each message starts at its top.
-    val scroll = remember(message.uid) { ScrollState(0) }
-    LightScrollView(Modifier.fillMaxSize(), scrollState = scroll) {
+    LightScrollView(Modifier.fillMaxSize(), scrollState = place) {
         Column(Modifier.fillMaxWidth().padding(vertical = 0.6f.gridUnitsAsDp()), Arrangement.spacedBy(0.75f.gridUnitsAsDp())) {
             LightText(message.subject, LightTextVariant.Subheading)
             LightText(listOf(message.address, message.time).filter { it.isNotEmpty() }.joinToString("\n"), LightTextVariant.Detail, lighten = true)
