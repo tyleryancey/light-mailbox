@@ -11,18 +11,18 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M4 is built; M5, the screens, is next.
-- **Done:** M0 to M3 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** M5, the screens. Branch `m5/screens`.
+- **Done:** M0 to M4 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
-- **Next:** M5. Screens call the repository through `act`, except for a sign-in, which ends with its screen. The
-  repository needs one instance for the process, with a supervised scope. A real sign-in on the phone is still to be made.
+  `ui/` has every screen. They have been walked on a Light Phone III with invented mail only.
+- **Next:** the author chooses the Message bar on the phone; then M6, the device pass with a real sign-in.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine and the storing rules.
 - **On the phone:** the Keystore, the character sets, the certificate check and the store have been run on a Light Phone
   III in a build that is not in this repo. There, `MailRepositoryTest` runs against Room instead of `FakeStore`.
-- **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample screen.
+- **Not done:** no real account has been signed in to from this tool on a phone.
 
 ## Purpose
 
@@ -51,6 +51,13 @@ Phone III (Android 14) in December 2026.
   labels through its own table, and every decoder in it exists on the phone (device check, M4).
 - LightOS gives a sideloaded tool a service token and lets it use the SDK's code scanner, after its own
   camera permission screen (device check, M4).
+- `editText` without a keyboard app gives its result just before it closes, and then closes the topmost screen. A screen
+  opened from the result itself is closed at once, so `HowScreen` waits until it is back (seen on the phone, M5).
+- `editText` keeps its text in `rememberTextFieldState`, which Android saves with the activity, in plain form. The app
+  password is therefore typed in the tool's own `PasswordScreen`, on the SDK's `LightTextInputEditor`.
+- What a screen only remembers in its content is gone once another screen was on top. `InboxScreen` holds its own place.
+- `LightIcons.CIRCLE` is a ring, not a dot. A bar item that shares the bar with one other has room for about nine capitals.
+- No SDK call tells whether the phone's clock is set to 12 or 24 hours, so times are on 12.
 - Gmail's greeting carries no capability list and iCloud's does. Gmail advertises `MOVE`; iCloud does
   not, but has `UIDPLUS`. Both have `ESEARCH`. iCloud answers `EXAMINE` with `[READ-WRITE]`.
 
@@ -89,7 +96,9 @@ is ever downloaded whole and no header or multipart parser is needed.
 Under `data/`: `MailRepository`, the only caller of the engine, with one connection at a time; `Changes`, the pure rules
 for what a tap or a session leaves in the store; `MailStore` and its Room version; `SecretStore` and its key.
 
-`ui/` does not exist yet (M5).
+Under `ui/`: `Words`, every sentence and state on screen as pure functions; `Frame`, what all screens share; and the
+screens, which only draw. They call the repository through `act`, so that leaving a screen does not end what it began;
+a sign-in is the exception, and ends with its screen.
 
 ## Behavior
 

@@ -132,6 +132,17 @@ class MailSyncTest {
     }
 
     @Test
+    fun mailThatSaysNothingInTextIsNotReady() {
+        val html = "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 9 1)"
+        val server = gmail().opens(2).on("FETCH 1:* $rowItems", row(1, 1), row(2, 2))
+            .on("UID FETCH 2,1 (BODYSTRUCTURE)", structure(1, 1), structure(2, 2, html))
+            .on("UID FETCH 2 (BODY.PEEK[1]<0.98304>)", body(2, 2, "<img src=x>"))
+            .on("UID FETCH 1 (BODY.PEEK[1]<0.12288>)", body(1, 1, "  ")).leaves()
+        val got = done(sync(server).check(account(), deadline()))
+        assertEquals(listOf(BodyState.NONE, BodyState.NONE), listOf(1L, 2L).map { got.bodies.getValue(it).state }, "blank, and one picture")
+    }
+
+    @Test
     fun aRebuiltMailboxDropsEverythingKnown() {
         val server = gmail().opens(1, validity = 6, with = "SELECT").on("FETCH 1:* $rowItems", row(1, 10))
             .on("UID FETCH 10 (BODYSTRUCTURE)", structure(1, 10)).on("UID FETCH 10 (BODY.PEEK[1]<0.12288>)", body(1, 10, "new")).leaves()

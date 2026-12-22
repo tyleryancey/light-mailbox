@@ -16,10 +16,10 @@ import dev.tyler.mailbox.engine.sync.PendingOp
 import dev.tyler.mailbox.engine.sync.SignedIn
 import dev.tyler.mailbox.engine.sync.Trouble
 import dev.tyler.mailbox.engine.sync.canLoadMore
-import dev.tyler.mailbox.engine.sync.dueAccounts
 import dev.tyler.mailbox.engine.sync.dueOps
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
@@ -44,7 +44,7 @@ sealed interface AddResult {
     class Added(val id: Long) : AddResult
     data object AlreadyHere : AddResult
 
-    /** The phone would not encrypt the password, so nothing was stored. */
+    /** The phone would not encrypt or store the password. */
     data object NotStored : AddResult
     class Failed(val problem: Problem, val words: String?) : AddResult
 }
@@ -74,7 +74,10 @@ class MailRepository(
 
     /** What the running session has picked up. Guarded by [desk]. */
     private var sending: Set<PendingOp> = emptySet()
-    private var sendingFor: Long? = null
+    private val sendingFor = MutableStateFlow<Long?>(null)
+
+    /** The account whose session is running, whatever for. Its waiting changes are on their way. */
+    val connectedTo: StateFlow<Long?> = sendingFor
 
     /** What the last session of each account could not send. It takes something newer to try again. Guarded by [desk]. */
     private val unsent = HashMap<Long, Set<PendingOp>>()
@@ -135,7 +138,14 @@ class MailRepository(
                     } catch (e: SecretStore.Unavailable) {
                         return AddResult.NotStored
                     }
-                    keep(outcome.value, secret)
+                    try {
+                        keep(outcome.value, secret)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The database would not take it: a full disk, say.
+                        AddResult.NotStored
+                    }
                 }
                 is Outcome.Failed -> problem(outcome.trouble).let { (problem, words) -> AddResult.Failed(problem, words) }
                 Outcome.NothingToDo -> AddResult.NotStored
@@ -149,9 +159,7 @@ class MailRepository(
 
     /** Checks each account that is due, one after the other. */
     suspend fun check() {
-        val boxes = store.readAll()
-        // A check that failed starts no wait.
-        val due = dueAccounts(boxes.map { if (it.account.problem == null) it.account.lastCheckedAt else null }, clock.instant()).map { boxes[it].account.id }
+        val due = store.readAll().dueNow(clock.instant()).map { it.account.id }
         if (due.isEmpty() || !checkingNow.compareAndSet(null, Checking(due.first(), due.drop(1)))) return
         loadingNow.update { all -> all.filterKeys { it !in due || all.isRunning(it) } }
         try {
@@ -217,7 +225,7 @@ class MailRepository(
         any
     }
 
-    private fun sending(id: Long): Set<PendingOp> = if (sendingFor == id) sending else emptySet()
+    private fun sending(id: Long): Set<PendingOp> = if (sendingFor.value == id) sending else emptySet()
 
     /** Of several taps that wait for the line, the first sends them all. If it could not, the others do not try again. */
     private suspend fun flush(id: Long) {
@@ -242,7 +250,7 @@ class MailRepository(
             if (!isWorthIt(box, due)) return null
             unsent.remove(id)
             sending = due.toSet()
-            sendingFor = id
+            sendingFor.value = id
             box to due
         }
         try {
@@ -266,6 +274,7 @@ class MailRepository(
             }
         } finally {
             sending = emptySet()
+            sendingFor.value = null
         }
     }
 

@@ -13,12 +13,12 @@ fun shownSender(from: Address?): String = from?.name?.let(::decodeWords).orEmpty
 fun shownAddress(from: Address?): String =
     listOfNotNull(from?.mailbox, from?.host).map { oneLine(decodeText(it, null)) }.filter { it.isNotEmpty() }.joinToString("@")
 
-/** Today as a time, the six days before as a weekday, anything else as a month and a day. */
-fun shownTime(at: Instant, now: Instant, zone: ZoneId, hour24: Boolean): String {
+/** Today as a time, on a 12-hour clock since the SDK does not say which one the phone is set to; the six days before as a weekday, anything else as a month and a day. */
+fun shownTime(at: Instant, now: Instant, zone: ZoneId): String {
     val local = at.atZone(zone)
     val daysAgo = ChronoUnit.DAYS.between(local.toLocalDate(), now.atZone(zone).toLocalDate())
     val pattern = when (daysAgo) {
-        0L -> if (hour24) "H:mm" else "h:mm a"
+        0L -> "h:mm"
         in 1L..6L -> "EEE"
         else -> "MMM d"
     }
