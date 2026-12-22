@@ -15,8 +15,10 @@ import dev.tyler.mailbox.engine.imap.Targets
 import dev.tyler.mailbox.engine.imap.Wire
 import dev.tyler.mailbox.engine.imap.quoted
 import dev.tyler.mailbox.engine.imap.words
+import dev.tyler.mailbox.engine.mime.BodyChoice
 import dev.tyler.mailbox.engine.mime.BodyPlan
 import dev.tyler.mailbox.engine.mime.decodeWords
+import dev.tyler.mailbox.engine.mime.isMostlyAddresses
 import dev.tyler.mailbox.engine.mime.messageText
 import dev.tyler.mailbox.engine.mime.planBody
 import dev.tyler.mailbox.engine.mime.shownAddress
@@ -184,25 +186,30 @@ class MailSync(
             return Listing(signedIn(), session.uidValidity, isReset, session.exists, rows.map(::shown), bodies, isEnd, settled)
         }
 
-        /** The structures first, then one command for all the messages that need the same part and size. */
+        /** The structures first, then one command for all the messages that need the same part and size, then the pages wanted instead. */
         private fun bodies(uids: List<Long>): Map<Long, MessageBody> {
             if (uids.isEmpty()) return emptyMap()
             val plans = session.structures(uids).mapValues { (_, root: Part?) -> root?.let(::planBody) }
-            val texts = HashMap<Long, ByteArray>()
-            val groups = uids.filter { plans[it]?.choice != null }.groupBy { plans[it]!!.choice!!.run { section to fetchBytes } }
-            for ((part, group) in groups) texts.putAll(session.starts(group, part.first, part.second))
-            return uids.associateWith { body(plans[it], texts[it]) }
+            val texts = starts(uids.associateWith { plans[it]?.choice })
+            val pages = starts(uids.associateWith { uid -> plans[uid]?.let { plan -> plan.instead?.takeIf { texts[uid]?.let { isMostlyAddresses(it, plan.choice!!) } == true } } })
+            return uids.associateWith { body(plans[it], texts[it], pages[it]) }
         }
 
-        private fun body(plan: BodyPlan?, bytes: ByteArray?): MessageBody {
+        private fun starts(choices: Map<Long, BodyChoice?>): Map<Long, ByteArray> {
+            val found = HashMap<Long, ByteArray>()
+            val groups = choices.keys.filter { choices[it] != null }.groupBy { choices[it]!!.run { section to fetchBytes } }
+            for ((part, group) in groups) found.putAll(session.starts(group, part.first, part.second))
+            return found
+        }
+
+        /** [page] is there when it was asked for instead. If it has no words, or did not come, the plain text will do. */
+        private fun body(plan: BodyPlan?, bytes: ByteArray?, page: ByteArray?): MessageBody {
             val attachments = plan?.attachments ?: 0
             val choice = plan?.choice
-            return when {
-                plan == null || (choice != null && bytes == null) -> MessageBody(BodyState.UNREADABLE, "", cut = false, attachments)
-                choice == null -> MessageBody(BodyState.NONE, "", cut = false, attachments)
-                // A page of nothing but pictures, or a message that is all subject.
-                else -> messageText(bytes!!, choice).let { if (it.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, attachments) else MessageBody(BodyState.READY, it.text, it.cut, attachments) }
-            }
+            if (plan == null || (choice != null && bytes == null)) return MessageBody(BodyState.UNREADABLE, "", cut = false, attachments)
+            val text = page?.let { messageText(it, plan.instead!!) }?.takeUnless { it.text.isBlank() } ?: choice?.let { messageText(bytes!!, it) }
+            // A page of nothing but pictures, or a message that is all subject.
+            return if (text == null || text.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, attachments) else MessageBody(BodyState.READY, text.text, text.cut, attachments)
         }
 
         private fun shown(row: FetchedRow) = MessageRow(

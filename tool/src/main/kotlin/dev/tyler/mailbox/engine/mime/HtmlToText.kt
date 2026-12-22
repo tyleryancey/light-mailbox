@@ -3,21 +3,34 @@ package dev.tyler.mailbox.engine.mime
 import dev.tyler.mailbox.engine.Limits
 
 /**
- * HTML mail as plain text, in one pass and without a tree. Good for letters, notices and receipts; rough on
- * heavy marketing mail. [cut] means the input stops short, so a tag or a reference left open at its end is
- * a piece of one and not text.
+ * HTML mail as text, in one pass and without a tree, with marks for bold and headings (see [readMarks]). [cut] means
+ * the input stops short, so a tag or a reference left open at its end is a piece of one and not text.
  */
 fun htmlToText(html: String, cut: Boolean = false): String {
     val isCut = cut || html.length > Limits.HTML_FETCH_BYTES
     val input = html.take(Limits.HTML_FETCH_BYTES)
     val shown = HtmlReader(input, isCut, dropHidden = true).read()
     // Everything hidden means the guess was wrong about this message.
-    return shown.ifEmpty { HtmlReader(input, isCut, dropHidden = false).read() }
+    return shortAddresses(shown.ifEmpty { HtmlReader(input, isCut, dropHidden = false).read() })
 }
 
 private class HtmlReader(private val html: String, private val cut: Boolean, private val dropHidden: Boolean) {
 
-    private class Open(val name: String, val unseen: Boolean, val sizeZero: Boolean, val pre: Boolean)
+    private class Open(val name: String, val unseen: Boolean, val sizeZero: Boolean, val pre: Boolean, val mark: Char, val cell: Cell?) {
+        /** The last cell closed directly inside this one that had something in it. */
+        var lastCell: Cell? = null
+    }
+
+    /**
+     * A cell of a table, and the one [before] it in its row. A line break goes between the two as the second begins.
+     * Once that is complete and both turn out to be short, the break becomes a dot, and they share a line.
+     */
+    private class Cell(val before: Cell?) {
+        var start = -1
+        var breakAt = -1
+        var length = 0
+        var isOneLine = false
+    }
 
     private val out = StringBuilder()
     private val open = ArrayList<Open>()
@@ -31,6 +44,15 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
     private var gap = false
     private var bullet = false
     private var joiner = NONE
+
+    /** The mark that the last character shown stands under. */
+    private var mark = PLAIN
+
+    /** Some of the open cells have nothing in them yet. */
+    private var cellsWait = false
+
+    /** The last thing shown was the end of a line that cells share. */
+    private var afterSharedLine = false
 
     private var at = 0
 
@@ -46,6 +68,8 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
                 else -> { text(c); at += 1 }
             }
         }
+        while (open.isNotEmpty()) close()
+        if (mark != PLAIN) out.append(PLAIN)
         return out.toString()
     }
 
@@ -56,7 +80,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         if (inside != null && (inside.unseen || inside.sizeZero)) {
             // Text where only tags belong: the head was never closed.
             if (inside.name != "head" || c.isWhitespace()) return
-            open.removeAt(open.lastIndex)
+            close()
         }
         when {
             c == '\n' && inside?.pre == true -> breaks = minOf(breaks + 1, 2)
@@ -68,40 +92,64 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
     }
 
     private fun show(c: Char) {
+        val wanted = open.lastOrNull()?.mark ?: PLAIN
+        if (mark != PLAIN && wanted != mark) out.append(PLAIN)
+        val next = if (cellsWait) open.find { it.cell?.start == -1 && it.cell.before != null }?.cell else null
+        if (next != null) {
+            breaks = maxOf(breaks, 1)
+            next.breakAt = out.length
+        }
         if (out.isNotEmpty()) {
             if (breaks > 0) repeat(breaks) { out.append('\n') } else if (gap) out.append(' ')
         }
         // Between two letters it is spelling. Anywhere else it is padding.
         if (joiner != NONE && out.isNotEmpty() && breaks == 0 && !gap) out.append(joiner)
         joiner = NONE
+        if (cellsWait) {
+            for (one in open) if (one.cell?.start == -1) one.cell.start = out.length
+            cellsWait = false
+        }
         if (bullet) out.append("- ")
+        if (wanted != PLAIN && wanted != mark) out.append(wanted)
+        mark = wanted
         breaks = 0
         gap = false
         bullet = false
+        afterSharedLine = false
         out.append(c)
     }
 
     private fun lineBreaks(count: Int) {
-        breaks = maxOf(breaks, count)
+        breaks = maxOf(breaks, if (cellsWait && afterSharedLine) 1 else count)
     }
 
     private fun reference() {
-        var end = at + 1
-        while (end < html.length && end - at <= MAX_REFERENCE && (html[end].isLetterOrDigit() || (html[end] == '#' && end == at + 1))) end += 1
+        val end = referenceEnd(html, at)
         if (end == html.length && cut) {
             at = end
             return
         }
-        val name = html.substring(at + 1, end)
-        val isClosed = end < html.length && html[end] == ';'
-        val code = if (name.startsWith("#")) numbered(name) else HTML_ENTITIES[name]?.takeIf { isClosed || (it <= LAST_OLD_NAME && html.getOrNull(end) != '=') }
+        val code = codeOf(html, at, end)
         if (code == null) {
             text('&')
             at += 1
         } else {
             for (c in Character.toChars(code)) text(c)
-            at = if (isClosed) end + 1 else end
+            at = if (html.getOrNull(end) == ';') end + 1 else end
         }
+    }
+
+    /** Where the name that follows the "&" at [from] ends. */
+    private fun referenceEnd(source: String, from: Int): Int {
+        var end = from + 1
+        while (end < source.length && end - from <= MAX_REFERENCE && (source[end].isLetterOrDigit() || (source[end] == '#' && end == from + 1))) end += 1
+        return end
+    }
+
+    /** The code point it stands for, or null when it is only an "&". */
+    private fun codeOf(source: String, from: Int, end: Int): Int? {
+        val name = source.substring(from + 1, end)
+        return if (name.startsWith("#")) numbered(name) else HTML_ENTITIES[name]?.takeIf { source.getOrNull(end) == ';' || (it <= LAST_OLD_NAME && source.getOrNull(end) != '=') }
     }
 
     /** "#8217" or "#x2019" as a code point. 128 to 159 are what windows-1252 has there. Null when it is no number. */
@@ -202,6 +250,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
             else -> if (name in SPACED || name in LINES) closeThrough("p", within = CELLS)
         }
         layout(name)
+        if (name == "img") picture(attributes)
         if (name == "li") bullet = !isUnseen()
         if (name in VOID || ':' in name) return
         if (open.size >= MAX_OPEN) {
@@ -209,8 +258,82 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
             return
         }
         val parent = open.lastOrNull()
-        val style = if (dropHidden) Style.of(attributes) else Style.NONE
-        open.add(Open(name, parent?.unseen == true || style.isHidden || name == "head", style.sizeZero ?: (parent?.sizeZero == true), parent?.pre == true || name == "pre"))
+        val style = Style.of(attributes)
+        val cell = if (name == "td" || name == "th") Cell(parent?.lastCell) else null
+        if (cell != null) cellsWait = true
+        open.add(Open(
+            name,
+            unseen = parent?.unseen == true || (dropHidden && style.isHidden) || name == "head",
+            sizeZero = dropHidden && (style.sizeZero ?: (parent?.sizeZero == true)),
+            pre = parent?.pre == true || name == "pre",
+            mark = markOf(name, style, parent?.mark ?: PLAIN),
+            cell = cell,
+        ))
+    }
+
+    private fun markOf(name: String, style: Style, around: Char): Char = when {
+        around == HEADING || name in HEADINGS -> HEADING
+        style.isBold != null -> if (style.isBold) BOLD else PLAIN
+        name == "b" || name == "strong" || name == "th" -> BOLD
+        else -> around
+    }
+
+    /** What is said of a picture, in brackets. An emoji is often sent as one, and is shown as itself. */
+    private fun picture(attributes: String) {
+        // The text size does not matter to a picture, and is often 0 around one.
+        if (open.lastOrNull()?.unseen == true || (dropHidden && Style.of(attributes).isHidden)) return
+        val said = attributesOf(attributes)
+        if (said["width"].isDot() || said["height"].isDot()) return
+        val words = oneLine(withoutReferences(said["alt"].orEmpty())).filterNot { turnsTextAround(it) || isPadding(it) }
+        when {
+            words.none { it.isLetterOrDigit() } -> if (words.any { it.isSurrogate() || Character.getType(it) == Character.OTHER_SYMBOL.toInt() }) words.forEach(::show)
+            words.lowercase() in SAYS_NOTHING || FILE_NAME.matches(words) || "://" in words -> Unit
+            else -> {
+                gap = true
+                val shown = if (words.length <= MAX_WORDS) words else words.take(MAX_WORDS).trimEnd { it.isHighSurrogate() } + "\u2026"
+                for (c in "[$shown]") if (c == ' ') gap = true else show(c)
+                gap = true
+            }
+        }
+    }
+
+    /** A picture of one or two pixels is there to be fetched, not seen. */
+    private fun String?.isDot(): Boolean = this?.removeSuffix("px")?.trim()?.toIntOrNull()?.let { it <= 2 } == true
+
+    private fun withoutReferences(value: String): String {
+        val words = StringBuilder()
+        var i = 0
+        while (i < value.length && words.length <= MAX_WORDS * 2) {
+            val end = if (value[i] == '&') referenceEnd(value, i) else i
+            val code = if (value[i] == '&') codeOf(value, i, end) else null
+            if (code == null) words.append(value[i]) else words.appendCodePoint(code)
+            i = if (code == null) i + 1 else if (value.getOrNull(end) == ';') end + 1 else end
+        }
+        return words.toString()
+    }
+
+    /** The first of each name counts. */
+    private fun attributesOf(source: String): Map<String, String> {
+        val found = HashMap<String, String>()
+        var i = 0
+        while (i < source.length) {
+            while (i < source.length && (source[i].isWhitespace() || source[i] == '/')) i += 1
+            val from = i
+            while (i < source.length && !source[i].isWhitespace() && source[i] != '/' && (source[i] != '=' || i == from)) i += 1
+            val name = source.substring(from, i).lowercase()
+            while (i < source.length && source[i].isWhitespace()) i += 1
+            if (source.getOrNull(i) != '=') continue
+            i += 1
+            while (i < source.length && source[i].isWhitespace()) i += 1
+            val quote = source.getOrNull(i).takeIf { it == '"' || it == '\'' }
+            if (quote != null) i += 1
+            val start = i
+            while (i < source.length && (if (quote != null) source[i] != quote else !source[i].isWhitespace())) i += 1
+            val value = source.substring(start, i)
+            found.putIfAbsent(name, if (quote == null && i == source.length) value.removeSuffix("/") else value)
+            i += 1
+        }
+        return found
     }
 
     private fun ended(name: String) {
@@ -241,7 +364,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
     private fun closeThrough(name: String, within: Set<String>): Boolean {
         for (i in open.indices.reversed()) {
             if (open[i].name == name) {
-                while (open.size > i) open.removeAt(open.lastIndex)
+                while (open.size > i) close()
                 return true
             }
             if (open[i].name in within) return false
@@ -249,10 +372,29 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         return false
     }
 
-    /** What an inline style says about being seen. [sizeZero] is null when it does not set a font size. */
-    private class Style(val isHidden: Boolean, val sizeZero: Boolean?) {
+    /** Closes the innermost element. */
+    private fun close() {
+        val cell = open.removeAt(open.lastIndex).cell ?: return
+        // An empty cell only makes room between two others.
+        if (cell.start < 0) return
+        cell.length = out.length - cell.start
+        cell.isOneLine = out.indexOf("\n", cell.start) < 0
+        val before = cell.before
+        val fits = before != null && before.isOneLine && cell.isOneLine &&
+            (cell.length <= PRICE || (cell.length <= SHORT_CELL && before.length <= SHORT_CELL))
+        if (fits) {
+            out.replace(cell.breakAt, cell.start, " \u00b7 ")
+            // Rows such as those of a receipt stay together, whatever the paragraphs in them ask for.
+            breaks = minOf(breaks, 1)
+            afterSharedLine = true
+        }
+        open.lastOrNull()?.lastCell = cell
+    }
+
+    /** What an inline style says about being seen and being bold. [sizeZero] and [isBold] are null when it does not say. */
+    private class Style(val isHidden: Boolean, val sizeZero: Boolean?, val isBold: Boolean?) {
         companion object {
-            val NONE = Style(isHidden = false, sizeZero = null)
+            val NONE = Style(isHidden = false, sizeZero = null, isBold = null)
 
             fun of(attributes: String): Style {
                 val match = STYLE.find(attributes) ?: return NONE
@@ -266,6 +408,12 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
                     isHidden = rules["display"] == "none" || (noHeight && rules["overflow"] == "hidden"),
                     // A share of nothing is still nothing.
                     sizeZero = if (isZero(size)) true else if (size == null || RELATIVE.containsMatchIn(size)) null else false,
+                    isBold = when (val weight = rules["font-weight"]) {
+                        null -> null
+                        "bold", "bolder" -> true
+                        "normal", "lighter" -> false
+                        else -> weight.toIntOrNull()?.let { it >= 600 }
+                    },
                 )
             }
 
@@ -295,6 +443,19 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         /** Looks past [MAX_TAG] for the end of a tag. Each may read all the rest, so there are only so many. */
         const val LONG_LOOKS = 16
         const val NONE = '\u0000'
+
+        /** Characters of a cell that shares a line with another short one, and of one that shares it with any. */
+        const val SHORT_CELL = 60
+        const val PRICE = 20
+
+        /** Characters of what is said of a picture. */
+        const val MAX_WORDS = 200
+        val FILE_NAME = Regex("""\S+\.(?:png|jpe?g|gif|webp|svg|bmp)""", RegexOption.IGNORE_CASE)
+        val SAYS_NOTHING = setOf(
+            "image", "img", "picture", "photo", "logo", "icon", "banner", "header", "footer", "hero", "spacer", "divider", "line", "blank",
+            "alt", "alt text", "alternate text", "alternative text", "image alt text", "null", "undefined",
+        )
+        val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 
         val RAW_TEXT = setOf("style", "script", "title")
         val HEAD_ONLY = setOf("head", "meta", "link", "base", "noscript", "template")

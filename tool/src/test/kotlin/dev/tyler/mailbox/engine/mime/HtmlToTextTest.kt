@@ -6,7 +6,8 @@ import kotlin.test.assertTrue
 
 class HtmlToTextTest {
 
-    private fun text(html: String, cut: Boolean = false) = htmlToText(html, cut)
+    /** What the marks for bold and headings do is in [MarksTest]. */
+    private fun text(html: String, cut: Boolean = false) = readMarks(htmlToText(html, cut)).text
 
     @Test
     fun whatIsNeverText() {
@@ -31,7 +32,7 @@ class HtmlToTextTest {
         assertEquals("a\n\nb", text("<p>a</p><br><br><br><p>&nbsp;</p><p>b</p>"), "never two blank lines")
         assertEquals("Title\n\nbody", text("<h1>Title</h1>body"), "a heading")
         assertEquals("one\n\n- two\n- three", text("<p>one</p><ul><li>two</li><li><p>three</p></li><li> </li></ul>"), "a list, without its empty item")
-        assertEquals("Total $5\nTax $1", text("<table><tr><td>Total</td><td>$5</td></tr><tr><td>Tax<td>$1</table>"), "a table")
+        assertEquals("Total \u00b7 $5\nTax \u00b7 $1", text("<table><tr><td>Total</td><td>$5</td></tr><tr><td>Tax<td>$1</table>"), "a table")
         assertEquals("one\ntwo", text("<pre>one\ntwo</pre>"), "lines already laid out")
     }
 
@@ -61,9 +62,41 @@ class HtmlToTextTest {
     }
 
     @Test
-    fun linksKeepTheirWordsAndImagesHaveNone() {
-        assertEquals("See this page now", text("See <a href=\"https://example.com/?a=1&b=2\">this page</a><img src=x alt=\"no\"> now"), "a link")
+    fun linksKeepTheirWords() {
+        assertEquals("See this page now", text("See <a href=\"https://example.com/?a=1&b=2\">this page</a><img src=x> now"), "a link")
         assertEquals("go", text("<a title=\"a > b\" href='x>y'>go</a>"), "a > inside quotes does not end a tag")
+    }
+
+    @Test
+    fun picturesAreTheirDescription() {
+        assertEquals("[Shop the sale]", text("<a href=x><img src=x alt=\"Shop  the\n sale\"></a>"), "a button that is a picture")
+        assertEquals("[Tom & Ada's \"caf\u00e9\"] open", text("<img alt='Tom &amp; Ada&#39;s \"caf&eacute;\"'>open"), "references, and a space after it")
+        assertEquals("[a > b]", text("<table><tr><td style=font-size:0><img ALT = \"a > b\" width=600></td></tr></table>"), "where the text size is 0, as many are")
+        assertEquals("[Sale]", text("<img alt=Sale/>"), "without quotes")
+        assertEquals("Hi \ud83d\ude00!", text("Hi <img alt=\"\ud83d\ude00\">!"), "Gmail sends an emoji as a picture")
+        for (alt in listOf("", " ", "logo", "Image", "hero.PNG", "https://example.com/a", "-", "***")) assertEquals("Hi", text("Hi<img alt=\"$alt\">"), "says nothing: $alt")
+        for (size in listOf("width=1", "height=\"1\"", "width='0'", "style=\"display:none\"")) assertEquals("Hi", text("Hi<img $size alt=\"Open me\">"), "not to be seen: $size")
+        assertEquals("Hi", text("<div style=display:none><img alt=\"Open me\"></div>Hi"), "in something hidden")
+        assertEquals("[Three]", text("<img data-alt=\"One\" title='alt=\"Two\"' alt=\"Three\">"), "only the attribute itself")
+        assertEquals(203, text("<img alt=\"${"word ".repeat(100)}\">").length, "200 characters, a sign that there is more, and the brackets")
+    }
+
+    @Test
+    fun shortCellsShareALine() {
+        assertEquals("Blue mug \u00b7 2 \u00b7 $24.00\nTotal \u00b7 $24.00", text("<table><tr><td><p>Blue mug</p></td><td><p>2</p></td><td><p>$24.00</p></td></tr><tr><td></td><td><p>Total</p></td><td> </td><td><p>$24.00</p></td></tr></table>"), "a receipt, with a paragraph in each cell")
+        assertEquals("Total \u00b7 $5", text("<table><tr><td><table><tr><td>Total</td></tr></table></td><td><table><tr><td>$5</td></tr></table></td></tr></table>"), "a table in each cell")
+        val item = "A very long name of a thing that somebody bought, in blue, size medium"
+        assertEquals("$item \u00b7 $5.00", text("<table><tr><td>$item</td><td>$5.00</td></tr></table>"), "a price stays with a long name")
+        assertEquals("$item\n$item", text("<table><tr><td>$item<td>$item</table>"), "two long ones do not")
+        assertEquals("Mugs\nNew in\n\nHats\nFrom $5", text("<table><tr><td>Mugs<br>New in</td><td><p>Hats<br>From $5</p></td></tr></table>"), "nor two columns of a page")
+        assertEquals("a\nb", text("<table><tr><td>a</td></tr><tr><td>b</td></tr></table>"), "one cell to a row")
+        assertEquals("Shop\n\nYour order\n\nMug \u00b7 $5", text("<table><tr><td>Shop</td></tr><tr><td><h1>Your order</h1></td></tr></table><table><tr><td>Mug</td><td>$5</td></tr></table>"), "a heading in a cell keeps its gap")
+        assertEquals("Intro\n\nTotal \u00b7 $5\n\nBye", text("<p>Intro</p><table><tr><td>Total</td><td>$5</td></tr></table><p>Bye</p>"), "what is around it stays apart")
+    }
+
+    @Test
+    fun longAddressesInAPageAreShortened() {
+        assertEquals("Go to example.com now", text("Go to <a href=x>https://example.com/${"a".repeat(60)}</a> now"), "as in plain text")
     }
 
     @Test
@@ -123,6 +156,7 @@ class HtmlToTextTest {
     fun hostileInputEndsSoon() {
         val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"", "<a \"'", "<a '\"<a ",
             "<b style=\"font-size:${"0".repeat(8_000)}!\">", "<b style=\"font-size:${"0".repeat(8_000)}-\">", "<b style${" ".repeat(8_000)}>",
+            "<img alt=", "<img alt=\"a\"", "<img alt=${" ".repeat(8_000)}>", "<img alt=\"${"&".repeat(8_000)}\">", "<img alt=\"a\">", "<table><tr><td>a<td>b", "<table><tr><td>a<td>", "<td>", "<b>a</b>", "<h1>a",
         ).mapNotNull { bad ->
             val ms = soonest(limit = 500) { text(bad.repeat(96 * 1024 / bad.length)) }
             if (ms > 500) "${bad.take(40)} took $ms ms" else null

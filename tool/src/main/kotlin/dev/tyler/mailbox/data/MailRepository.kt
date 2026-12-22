@@ -8,7 +8,6 @@ import dev.tyler.mailbox.engine.imap.Targets
 import dev.tyler.mailbox.engine.net.Connection
 import dev.tyler.mailbox.engine.net.Deadline
 import dev.tyler.mailbox.engine.sync.AccountState
-import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
 import dev.tyler.mailbox.engine.sync.MailSync
 import dev.tyler.mailbox.engine.sync.Outcome
@@ -300,8 +299,7 @@ class MailRepository(
     private fun Mailbox.state(password: String, due: List<PendingOp>) = AccountState(
         account.provider, Credentials(account.address, password, account.loginName), Targets(account.archive, account.trash), account.uidValidity,
         listed = messages.map { it.uid },
-        // One that did not come, or could not be read, is asked for again.
-        haveText = messages.filter { it.body != BodyState.UNREADABLE }.map { it.uid }.toSet(),
+        haveText = haveText,
         queue = due,
     )
 }

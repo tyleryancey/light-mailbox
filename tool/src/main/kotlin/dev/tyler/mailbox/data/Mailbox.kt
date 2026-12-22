@@ -2,6 +2,7 @@ package dev.tyler.mailbox.data
 
 import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
+import dev.tyler.mailbox.engine.mime.TEXT_READER
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.PendingOp
 import dev.tyler.mailbox.engine.sync.canLoadMore
@@ -49,7 +50,12 @@ data class Message(
     val body: BodyState,
     val cut: Boolean,
     val attachments: Int,
+    /** The [TEXT_READER] that read the text. */
+    val reader: Int,
 )
+
+/** The messages whose text need not be asked for. One that did not come, could not be read, or was read by an older version is. */
+val Mailbox.haveText: Set<Long> get() = messages.filter { it.body != BodyState.UNREADABLE && it.reader == TEXT_READER }.map { it.uid }.toSet()
 
 /** Those that CHECK would connect to now. A check that failed starts no wait, but a refused password is not tried again. */
 fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = filterNot { it.isRefused }.let { all -> dueAccounts(all.map { it.lastGoodCheck }, now).map(all::get) }

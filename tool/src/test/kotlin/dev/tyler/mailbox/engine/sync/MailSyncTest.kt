@@ -53,6 +53,23 @@ class MailSyncTest {
 
     // Check
 
+    /** Only the plain text itself shows that it is mostly links. Then the page beside it is read instead. */
+    @Test
+    fun aPlainTextOfLinksGivesWayToThePage() {
+        val both = "(${plainPart(900)}(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 9000 90) \"ALTERNATIVE\")"
+        val links = "Hats https://example.com/${"a".repeat(90)}\r\n".repeat(3)
+        val server = gmail().opens(3)
+            .on("FETCH 1:* $rowItems", row(1, 10), row(2, 11), row(3, 12))
+            .on("UID FETCH 12,11,10 (BODYSTRUCTURE)", structure(1, 10, both), structure(2, 11, both), structure(3, 12, both))
+            .on("UID FETCH 12,11,10 (BODY.PEEK[1]<0.12288>)", body(1, 10, links), body(2, 11, "A letter"), body(3, 12, links))
+            .on("UID FETCH 12,10 (BODY.PEEK[2]<0.98304>)", body(1, 10, "<img src=x>", "2"), body(3, 12, "<p>New hats</p>", "2")).leaves()
+        val got = done(sync(server).check(account(), deadline()))
+        assertEquals("New hats", got.bodies.getValue(12).text, "the page")
+        assertEquals("A letter", got.bodies.getValue(11).text, "a letter stays as it was written")
+        assertEquals("Hats example.com\nHats example.com\nHats example.com", got.bodies.getValue(10).text, "a page with no words is no better")
+        server.finish()
+    }
+
     @Test
     fun aWholeCheck() {
         val server = gmail().opens(3)

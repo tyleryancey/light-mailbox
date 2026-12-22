@@ -43,6 +43,19 @@ class BodyPlanTest {
         assertEquals("1 plain +0", chosen("(${text("PLAIN", 0)} \"ALTERNATIVE\")"), "empty and alone")
     }
 
+    /** Whether the plain text is any good shows only once it is here. */
+    @Test
+    fun knowsTheHtmlBesideAPlainText() {
+        fun other(structure: String) = plan(structure).instead?.section
+        val both = "(${text("PLAIN", 900)}${text("HTML", 30_000)} \"ALTERNATIVE\")"
+        assertEquals("2", other(both), "two of the same")
+        assertEquals("1.2", other("($both$pdf \"MIXED\")"), "deeper")
+        assertEquals("2.1", other("(${text("PLAIN", 900)}(${text("HTML", 30_000)}$pdf \"RELATED\") \"ALTERNATIVE\")"), "with its pictures")
+        assertNull(other("(${text("PLAIN", 900)}${text("HTML", 30_000)} \"MIXED\")"), "one after the other are two texts")
+        assertNull(other("(${text("PLAIN", 40)}${text("HTML", 30_000)} \"ALTERNATIVE\")"), "HTML was chosen already")
+        assertNull(other(text("PLAIN", 900)), "there is none")
+    }
+
     @Test
     fun textInsideContainers() {
         val both = "(${text("PLAIN", 900)}${text("HTML", 30_000)} \"ALTERNATIVE\")"
