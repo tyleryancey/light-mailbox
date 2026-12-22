@@ -11,14 +11,14 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M6, the device pass. Branch `m6/device`.
-- **Done:** M0 to M5 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** Checkpoint 2. Nothing is being built.
+- **Done:** M0 to M6. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
   `ui/` has every screen, walked on a Light Phone III with invented mail. The author has then read real mail with it
   there, on Wi-Fi and on mobile data.
 - **Decided on the phone (22 Dec 2026):** the Message bar is the five icons. Nothing connects for an account whose app
   password was refused until it has a new one.
-- **Next:** Checkpoint 2. The author writes the opening of `README.md` and decides whether and how to submit.
+- **Next:** the author writes the opening of `README.md` and decides whether and how to submit.
 - **Known to be rough:** heavily formatted mail and marketing mail, as the design expected.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
@@ -26,7 +26,6 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine and the storing rules.
 - **On the phone:** the Keystore, the character sets, the certificate check and the store have been run on a Light Phone
   III in a build that is not in this repo. There, `MailRepositoryTest` runs against Room instead of `FakeStore`.
-  Not run there since a new password became part of `MailStore.update`.
 - **Not done:** the scanner has not read a real code from `tools/account-code.sh` yet.
 
 ## Purpose
@@ -133,8 +132,8 @@ mailbox but INBOX.
 - [x] **Checkpoint 1.** Reviewed by the author on 22 December 2026.
 - [x] **M4 Data.** *G4:* Keystore round trip, TLS control and character-set table pass on the phone. A real
   sign-in waits for the screens.
-- [ ] **M5 Screens.**
-- [ ] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
+- [x] **M5 Screens.**
+- [x] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
 - [ ] **Checkpoint 2. Stop.** The author decides whether and how to submit.
 
 ## Standing rules
