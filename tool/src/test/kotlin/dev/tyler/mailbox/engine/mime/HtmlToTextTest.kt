@@ -65,7 +65,7 @@ class HtmlToTextTest {
     fun hiddenTextIsDropped() {
         for (style in listOf(
             "display:none", "DISPLAY : None !important; color:red", "font-size:0", "font-size:0.0px;line-height:0",
-            "max-height:0px;overflow:hidden", "color:red;overflow:hidden;height:0",
+            "max-height:0px;overflow:hidden", "color:red;overflow:hidden;height:0", "font-size:.0em", "font-size:0.", "font-size:00%",
         )) assertEquals("Hi", text("<div style=\"$style\">peek <b>a</b><div>boo</div></div>Hi"), style)
         assertEquals("Hi", text("<span style='display:none'>no</span>Hi"), "single quotes")
         assertEquals("Hi", text("<p style=display:none>no<p>Hi"), "no quotes, and a paragraph closed by the next")
@@ -110,11 +110,13 @@ class HtmlToTextTest {
     /** Each of these once cost, or could cost, a look at all the rest for every few characters. */
     @Test
     fun hostileInputEndsSoon() {
-        val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"").mapNotNull { bad ->
+        val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"",
+            "<b style=\"font-size:${"0".repeat(8_000)}!\">", "<b style=\"font-size:${"0".repeat(8_000)}-\">", "<b style${" ".repeat(8_000)}>",
+        ).mapNotNull { bad ->
             val started = System.nanoTime()
             text(bad.repeat(96 * 1024 / bad.length))
             val ms = (System.nanoTime() - started) / 1_000_000
-            if (ms > 500) "$bad took $ms ms" else null
+            if (ms > 500) "${bad.take(40)} took $ms ms" else null
         }
         assertEquals(emptyList(), slow, "96 KB of each")
     }

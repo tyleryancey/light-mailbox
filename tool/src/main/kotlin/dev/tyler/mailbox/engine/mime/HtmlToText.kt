@@ -262,7 +262,7 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
             private fun isZero(value: String?): Boolean = value != null && ZERO.matches(value)
 
             private val STYLE = Regex("""(?:^|\s|["'])style\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))""", RegexOption.IGNORE_CASE)
-            private val ZERO = Regex("""0*\.?0+\s*(?:[a-z]+|%)?""")
+            private val ZERO = Regex("""(?:0+(?:\.0*)?|\.0+)\s*(?:[a-z]+|%)?""")
             private val RELATIVE = Regex("""%|em$|inherit""")
         }
     }
