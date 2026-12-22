@@ -11,10 +11,10 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M1, reader and dialer. Branch `m1/reader`.
-- **Done:** M0, merged. In M1: `imap/` reads responses, values, codes, fetch data, envelopes, body
-  structures, mailbox lists and searches; `net/` has the dialer, the name check and the deadline.
-- **Next:** M2, decoding. M1 is fuzzed and reviewed.
+- **Now:** M2, decoding. Branch `m2/decoding`.
+- **Done:** M0 and M1. In M2: `mime/` decodes transfer encodings, character sets and encoded words, picks the
+  part to show, joins flowed text, turns HTML into text and formats senders and times.
+- **Next:** review of M2, then M3, session and sync.
 - **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.
@@ -103,7 +103,7 @@ mailbox but INBOX.
 ## Milestones and gates
 
 - [x] **M0 Scaffold.** Repo, docs, helper script, harness beside it.
-- [ ] **M1 Reader and dialer.** *G1:* each reading rule has passing tests; the dialer refuses a trusted
+- [x] **M1 Reader and dialer.** *G1:* each reading rule has passing tests; the dialer refuses a trusted
   certificate for the wrong name, and its own name check refuses on its own.
 - [ ] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
 - [ ] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
