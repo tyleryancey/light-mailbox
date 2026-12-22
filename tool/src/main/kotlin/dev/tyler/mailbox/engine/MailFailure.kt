@@ -23,6 +23,9 @@ sealed class MailFailure(message: String, cause: Throwable? = null) : IOExceptio
     /** The server said goodbye before it had answered. */
     class ServerBye(val status: Status) : MailFailure("the server ended the session")
 
+    /** The server said NO to a step that the rest depends on. */
+    class Refused(val status: Status) : MailFailure("the server refused")
+
     /** The server sent something that does not follow the protocol. */
     class Unreadable(what: String) : MailFailure("unreadable reply: $what")
 }

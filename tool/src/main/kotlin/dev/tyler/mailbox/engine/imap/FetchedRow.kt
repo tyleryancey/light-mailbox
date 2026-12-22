@@ -23,6 +23,18 @@ class FetchedRow(
 ) {
     val seen: Boolean? get() = flags?.contains("\\seen")
     val flagged: Boolean? get() = flags?.contains("\\flagged")
+
+    /** This and what a [later] response added about the same message. */
+    fun with(later: FetchedRow): FetchedRow = FetchedRow(
+        seq = later.seq,
+        uid = uid,
+        flags = later.flags ?: flags,
+        arrived = later.arrived ?: arrived,
+        size = later.size ?: size,
+        envelope = later.envelope ?: envelope,
+        structure = later.structure ?: structure,
+        sections = sections + later.sections,
+    )
 }
 
 /** [subject] is as sent: it may hold encoded words or bytes in no stated character set. */
