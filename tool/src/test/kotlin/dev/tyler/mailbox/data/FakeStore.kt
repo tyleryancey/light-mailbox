@@ -1,5 +1,6 @@
 package dev.tyler.mailbox.data
 
+import dev.tyler.mailbox.engine.sync.BodyState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -14,7 +15,7 @@ class FakeStore : MailStore {
 
     override suspend fun readAll(): List<Mailbox> = all.value
     override suspend fun read(id: Long): Mailbox? = all.value.find { it.account.id == id }
-    override suspend fun text(id: Long, uid: Long): String? = texts[id to uid]
+    override suspend fun text(id: Long, uid: Long): String? = texts[id to uid].takeIf { read(id)?.messages?.any { it.uid == uid && it.body == BodyState.READY } == true }
     override suspend fun secret(id: Long): ByteArray? = secrets[id]
 
     override suspend fun update(id: Long, change: (Mailbox) -> Write): Mailbox? {

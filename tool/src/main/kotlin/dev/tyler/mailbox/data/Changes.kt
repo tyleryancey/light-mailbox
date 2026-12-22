@@ -11,6 +11,7 @@ import dev.tyler.mailbox.engine.sync.Settled
 import dev.tyler.mailbox.engine.sync.SignedIn
 import dev.tyler.mailbox.engine.sync.Trouble
 import dev.tyler.mailbox.engine.sync.enqueue
+import dev.tyler.mailbox.engine.sync.releaseHeld
 import dev.tyler.mailbox.engine.sync.undo
 import java.time.Instant
 
@@ -22,16 +23,22 @@ import java.time.Instant
 /** A mailbox to store, with the texts that came for it. A text already stored stays for as long as its message does. */
 class Write(val mailbox: Mailbox, val texts: Map<Long, String> = emptyMap())
 
-/** The row changes at once, and the change waits to be sent. Nothing can be done to a message that is on its way out. */
-fun Mailbox.afterTap(uid: Long, change: Change, now: Instant): Mailbox {
-    val validity = account.uidValidity ?: return this
-    if (visible.none { it.uid == uid }) return this
-    return copy(messages = messages.map { if (it.uid == uid) it.with(change) else it }, queue = enqueue(queue, uid, validity, change, now))
+/**
+ * The row changes at once, and the change waits to be sent. Gives this same mailbox when there is nothing to do: the
+ * message is on its way out, or the screen still shows a mailbox that has since been rebuilt, where [uid] was another.
+ */
+fun Mailbox.afterTap(uidValidity: Long, uid: Long, change: Change, now: Instant): Mailbox {
+    if (account.uidValidity != uidValidity || visible.none { it.uid == uid }) return this
+    return copy(messages = messages.map { if (it.uid == uid) it.with(change) else it }, queue = enqueue(queue, uid, uidValidity, change, now))
 }
 
 /** [sending] are the changes a running session has picked up. It is too late for those, whatever the clock says. */
 fun Mailbox.afterUndo(uid: Long, sending: Set<PendingOp>, now: Instant): Mailbox =
     if (queue.any { it.uid == uid && it.change.isMove && it in sending }) this else copy(queue = undo(queue, uid, now))
+
+/** Ends the hold of the moves in [these]. */
+fun Mailbox.afterHold(these: Collection<PendingOp>, now: Instant): Mailbox =
+    copy(queue = queue.map { if (it in these) releaseHeld(listOf(it), now).single() else it })
 
 fun Mailbox.afterCheck(result: Listing, now: Instant): Write {
     val before = (if (result.reset) forgotten() else settled(result.settled)).of(result.uidValidity)

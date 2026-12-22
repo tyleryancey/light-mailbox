@@ -7,6 +7,9 @@ import dev.tyler.mailbox.engine.net.Connection
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
 import dev.tyler.mailbox.engine.sync.PendingOp
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.security.ProviderException
 import java.time.Clock
 import java.time.Instant
@@ -15,6 +18,7 @@ import java.time.ZoneOffset
 import java.util.Base64
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,7 +30,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The repository with everything real but the server, the clock, the key and, on a desktop, the database. */
 open class MailRepositoryTest {
@@ -50,16 +56,19 @@ open class MailRepositoryTest {
     }
 
     /** Each dial takes the next server. A test that dials once too often fails with "no connection". */
-    private inner class World {
+    private inner class World(private val io: CoroutineContext = EmptyCoroutineContext) {
         val clock = Now()
         val key = Key()
         val store = newStore()
         val servers = ArrayDeque<() -> Connection>()
         val dialled = ArrayList<Provider>()
         val timers = ArrayList<Pair<Long, CompletableDeferred<Unit>>>()
-        val repository = MailRepository(
-            store, SecretStore(key), { provider, _ -> dialled.add(provider); (servers.removeFirstOrNull() ?: throw MailFailure.NoConnection(null))() },
-            clock, CoroutineScope(Dispatchers.Unconfined), EmptyCoroutineContext, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
+        var repository = start()
+
+        /** As after the phone was switched off: only what is stored is left. */
+        fun start() = MailRepository(
+            store, SecretStore(key), { provider, deadline -> dialled.add(provider); (servers.removeFirstOrNull() ?: throw MailFailure.NoConnection(null))().also(deadline::guard) },
+            clock, CoroutineScope(Dispatchers.Unconfined), io, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
         )
 
         fun next(server: ScriptedServer) = server.also { servers.add(it::connection) }
@@ -114,18 +123,20 @@ open class MailRepositoryTest {
         dialled.clear()
         assertIs<AddResult.AlreadyHere>(repository.add(Provider.GMAIL, "User@Example.com", password), "the same address")
         assertEquals(0, dialled.size, "found out without connecting")
+        assertNull(store.add(account.copy(address = "USER@example.com"), byteArrayOf(1)), "and the store would refuse it too")
     }
 
     @Test
     fun removingAnAccountTakesEverythingOfIt() = world {
         val id = checked()
         servers.clear()
-        repository.tap(id, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_READ)
         val other = account("b@example.com")
         repository.remove(id)
         assertEquals(listOf(other), store.readAll().map { it.account.id }, "the other stays")
         assertNull(store.text(id, 12), "no text")
         assertNull(store.secret(id), "no password")
+        repository.remove(other)
         assertTrue(account() > other, "its number is not given out again")
     }
 
@@ -159,6 +170,39 @@ open class MailRepositoryTest {
         next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All").leaves())
         assertIs<AddResult.NotStored>(repository.add(Provider.GMAIL, "user@example.com", password), "said")
         assertEquals(emptyList(), store.readAll(), "no account without its password")
+    }
+
+    /** CHECK is pressed while the new password is being tried. It must wait, and then use the new one. */
+    @Test
+    fun aCheckNeverUsesThePasswordThatIsBeingReplaced() = world {
+        val id = checked()
+        val old = store.secret(id)!!
+        val server = gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All").leaves()
+        var used: List<Byte>? = null
+        clock.pass(16 * 60)
+        servers.add { repository.act { check() }; assertEquals(1, dialled.size, "waits"); server.connection() }
+        servers.add { used = runBlocking { store.secret(id) }!!.toList(); throw MailFailure.NoConnection(null) }
+        assertIs<AddResult.Added>(repository.changePassword(id, password), "taken")
+        assertEquals(2, dialled.size, "then checked")
+        assertFalse(old.toList() == used, "with the new password stored")
+    }
+
+    @Test
+    fun givingUpOnASignInEndsItAtOnce() = runBlocking {
+        val world = World(Dispatchers.IO)
+        val closed = CompletableDeferred<Unit>()
+        val reading = CompletableDeferred<Unit>()
+        val silent = object : InputStream() {
+            override fun read(): Int { reading.complete(Unit); runBlocking { closed.await() }; throw IOException("closed") }
+        }
+        world.servers.add { Connection(silent, ByteArrayOutputStream()) { closed.complete(Unit) } }
+        val job = launch(Dispatchers.IO) { world.repository.add(Provider.GMAIL, "user@example.com", password) }
+        reading.await()
+        job.cancel()
+        val ended = withTimeoutOrNull(3_000) { job.join() } != null
+        closed.complete(Unit)
+        assertTrue(ended, "the line was closed under the read")
+        assertEquals(emptyList(), world.store.readAll(), "nothing is kept")
     }
 
     // Check
@@ -218,7 +262,7 @@ open class MailRepositoryTest {
         val id = checked()
         clock.pass(16 * 60)
         val server = gmail().opens(3).lists(3, 10..12).leaves()
-        servers.add { runBlocking { repository.tap(id, 12, Change.MARK_READ); repository.tap(id, 11, Change.ARCHIVE) }; server.connection() }
+        servers.add { runBlocking { repository.tap(id, 5, 12, Change.MARK_READ); repository.tap(id, 5, 11, Change.ARCHIVE) }; assertEquals(1, dialled.size, "one line at a time"); server.connection() }
         repository.check()
         val box = box(id)
         assertTrue(box.messages.first().seen, "read here, whatever the server still says")
@@ -255,24 +299,24 @@ open class MailRepositoryTest {
     fun readAndFlagGoAtOnce() = world {
         val id = checked()
         val server = next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Seen)").leaves())
-        repository.tap(id, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_READ)
         server.finish()
         assertEquals(0 to emptyList<Any>(), box(id).run { unread to queue }, "sent")
-        next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").leaves()).also { repository.tap(id, 12, Change.FLAG) }.finish()
+        next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").leaves()).also { repository.tap(id, 5, 12, Change.FLAG) }.finish()
         assertTrue(box(id).messages.first().flagged, "flagged")
     }
 
     @Test
     fun withoutAConnectionTheLastWordWaits() = world {
         val id = checked()
-        repository.tap(id, 12, Change.MARK_READ)
-        repository.tap(id, 12, Change.MARK_UNREAD)
-        repository.tap(id, 11, Change.FLAG)
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_UNREAD)
+        repository.tap(id, 5, 11, Change.FLAG)
         assertEquals(listOf(12L to Change.MARK_UNREAD, 11L to Change.FLAG), box(id).changes(), "one for each thing")
         assertEquals(1, box(id).unread, "as last tapped")
         assertNull(box(id).account.problem, "a change that waits is not a failed check")
         val server = next(flush().on("UID STORE 12 -FLAGS.SILENT (\\Seen)").on("UID STORE 11 +FLAGS.SILENT (\\Flagged)").on("UID STORE 10 -FLAGS.SILENT (\\Seen)").leaves())
-        repository.tap(id, 10, Change.MARK_UNREAD)
+        repository.tap(id, 5, 10, Change.MARK_UNREAD)
         server.finish()
         assertEquals(emptyList(), box(id).queue, "all three in one session")
     }
@@ -280,7 +324,7 @@ open class MailRepositoryTest {
     @Test
     fun aMoveWaitsEightSecondsThenGoes() = world {
         val id = checked()
-        repository.tap(id, 12, Change.ARCHIVE)
+        repository.tap(id, 5, 12, Change.ARCHIVE)
         assertEquals(listOf(11L, 10L), box(id).shown(), "out of sight at once")
         assertEquals(0 to 0, box(id).unread to dialled.size, "not counted, not sent")
         assertTrue(timers.single().first >= 8_000, "held")
@@ -295,7 +339,7 @@ open class MailRepositoryTest {
     @Test
     fun undoBringsItBackAndNothingIsSent() = world {
         val id = checked()
-        repository.tap(id, 12, Change.TRASH)
+        repository.tap(id, 5, 12, Change.TRASH)
         assertEquals(12L, box(id).undoable(clock.at)?.uid, "offered")
         clock.pass(6)
         repository.undo(id, 12)
@@ -308,19 +352,115 @@ open class MailRepositoryTest {
     @Test
     fun leavingTheListSendsTheMoveNow() = world {
         val id = checked()
-        repository.tap(id, 12, Change.TRASH)
+        repository.tap(id, 5, 12, Change.TRASH)
         val server = next(flush().on("UID MOVE 12 \"Bin\"").leaves())
         repository.release(id)
         server.finish()
+        timers.single().second.complete(Unit)
+        assertEquals(1, dialled.size, "the end of the eight seconds sends nothing more")
+    }
+
+    /** A change that could not be sent waits for the next change, load or check. Reading is none of those. */
+    @Test
+    fun leavingAListWithNothingHeldMakesNoConnection() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        repository.tap(id, 5, 11, Change.ARCHIVE)
+        repository.undo(id, 11)
+        dialled.clear()
+        repository.release(id)
+        timers.single().second.complete(Unit)
+        assertEquals(0 to 1, dialled.size to box(id).queue.size, "still waiting")
+    }
+
+    @Test
+    fun changesOutliveTheToolAndGoWithTheNextCheck() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        repository.tap(id, 5, 11, Change.ARCHIVE)
+        repository = start()
+        dialled.clear()
+        repository.tap(id, 5, 10, Change.TRASH)
+        repository.undo(id, 10)
+        timers.last().second.complete(Unit)
+        assertEquals(0, dialled.size, "a move taken back is no reason to connect")
+        clock.pass(16 * 60)
+        val server = next(gmail().opens(3, with = "SELECT").on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID MOVE 11 \"All\"").on("FETCH 1:* $rowItems", row(1, 10), row(2, 12, "\\Seen")).leaves())
+        repository.check()
+        server.finish()
+        assertEquals(listOf(12L, 10L) to emptyList<Any>(), box(id).run { shown() to queue }, "sent with the check")
+    }
+
+    @Test
+    fun afterARestartLeavingAListStillConnectsForNothing() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        repository = start()
+        dialled.clear()
+        repository.release(id)
+        assertEquals(0 to 1, dialled.size to box(id).queue.size, "it waits for the next change, load or check")
+    }
+
+    @Test
+    fun tapsMadeWhileALineIsFailingShareOneMoreTry() = world {
+        val id = checked()
+        servers.add {
+            runBlocking { for (uid in 10L..12L) { repository.tap(id, 5, uid, Change.FLAG); repository.tap(id, 5, uid, Change.MARK_UNREAD) } }
+            throw MailFailure.NoConnection(null)
+        }
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        assertEquals(2 to 6, dialled.size to box(id).queue.size, "one try for all six, and not one each")
+    }
+
+    /** The phone corrects its clock during the eight seconds. */
+    @Test
+    fun aClockSetBackALittleDoesNotStrandAMove() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.ARCHIVE)
+        clock.pass(5)
+        val server = next(flush().on("UID MOVE 12 \"All\"").leaves())
+        timers.single().second.complete(Unit)
+        server.finish()
+        assertEquals(emptyList(), box(id).queue, "sent when the eight seconds were over")
+    }
+
+    @Test
+    fun anEarlierHoldDoesNotEndALaterOne() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.ARCHIVE)
         repository.undo(id, 12)
-        assertEquals(listOf(11L, 10L), box(id).shown(), "too late to undo")
+        clock.pass(5)
+        repository.tap(id, 5, 12, Change.TRASH)
+        timers.first().second.complete(Unit)
+        assertEquals(12L to 0, box(id).undoable(clock.at)?.uid to dialled.size, "the second still has its eight seconds")
+    }
+
+    /** The screen shows a message of a mailbox that a check has since found rebuilt, where its number is another's. */
+    @Test
+    fun aTapOnAMessageOfAnEarlierMailboxDoesNothing() = world {
+        val id = checked()
+        dialled.clear()
+        repository.tap(id, 4, 12, Change.ARCHIVE)
+        assertEquals(listOf(12L, 11L, 10L) to emptyList<Any>(), box(id).run { shown() to queue }, "untouched")
+        assertEquals(0 to 0, dialled.size to timers.size, "and nothing started")
+    }
+
+    /** Leaving the list again while the move is on its way, with the clock set back, must not make it a new change. */
+    @Test
+    fun whatIsOnItsWayIsNotReleasedAgain() = world {
+        val id = checked()
+        repository.tap(id, 5, 12, Change.TRASH)
+        val server = flush().on("UID MOVE 12 \"Bin\"").leaves()
+        servers.add { clock.pass(-5); runBlocking { repository.release(id) }; server.connection() }
+        repository.release(id)
+        assertEquals(emptyList<Any>() to 1, box(id).queue to dialled.size, "over, and sent once")
     }
 
     /** The clock is set back while the move is on its way, which would make it look held again. */
     @Test
     fun whatIsOnItsWayCannotBeTakenBack() = world {
         val id = checked()
-        repository.tap(id, 12, Change.TRASH)
+        repository.tap(id, 5, 12, Change.TRASH)
         clock.pass(9)
         val server = flush().on("UID MOVE 12 \"Bin\"", "DROP")
         servers.add { clock.pass(-6); runBlocking { repository.undo(id, 12) }; server.connection() }
@@ -333,9 +473,9 @@ open class MailRepositoryTest {
     fun aRefusedChangeIsPutBackAndSaidOnce() = world {
         val id = checked()
         next(flush().on("UID STORE 12 +FLAGS.SILENT (\\Seen)", "TAG NO not now").leaves())
-        repository.tap(id, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_READ)
         assertEquals(1 to true, box(id).run { unread to account.changeRefused }, "unread again, and said")
-        repository.tap(id, 12, Change.ARCHIVE)
+        repository.tap(id, 5, 12, Change.ARCHIVE)
         next(flush().on("UID MOVE 12 \"All\"", "TAG NO not now").leaves())
         repository.release(id)
         assertEquals(listOf(12L, 11L, 10L) to emptyList<Any>(), box(id).run { shown() to queue }, "back in the list, dropped")
@@ -349,10 +489,10 @@ open class MailRepositoryTest {
     fun aRefusedPasswordIsNotTriedAgainByATap() = world {
         val id = checked()
         next(ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no"))
-        repository.tap(id, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_READ)
         assertEquals(Problem.PASSWORD_REFUSED, box(id).account.problem, "known from the first")
         dialled.clear()
-        repository.tap(id, 12, Change.FLAG)
+        repository.tap(id, 5, 12, Change.FLAG)
         assertEquals(0 to 2, dialled.size to box(id).queue.size, "queued, not sent: enough refusals can lock an account")
         next(gmail().opens(3, with = "SELECT").on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").lists(3, 10..12).leaves())
         repository.check()
@@ -399,21 +539,40 @@ open class MailRepositoryTest {
         assertEquals(1, dialled.size, "an empty list has nothing older")
         repository.check()
         repository.loadMore(id)
-        assertEquals(Loading(id, Problem.NO_CONNECTION, null), repository.loading.value, "why")
+        assertEquals(mapOf(id to Loading(Problem.NO_CONNECTION, null)), repository.loading.value, "why")
         assertEquals(25 to null, box(id).run { messages.size to account.problem }, "as it was")
+    }
+
+    @Test
+    fun aSecondPressOnLoadDoesNothing() = world {
+        val id = account()
+        next(gmail().opens(32).lists(32, 108..132).texts(132L downTo 108L).leaves())
+        repository.check()
+        dialled.clear()
+        servers.add { assertEquals(Loading(null, null), repository.loading.value[id], "running"); repository.act { loadMore(id) }; throw MailFailure.NoConnection(null) }
+        repository.loadMore(id)
+        assertEquals(1, dialled.size, "one load")
+        clock.pass(16 * 60)
+        next(gmail().opens(32).lists(32, 108..132).leaves())
+        repository.check()
+        assertEquals(emptyMap(), repository.loading.value, "a check clears what a load had said")
     }
 
     @Test
     fun aRebuiltMailboxIsForgotten() = world {
         val id = checked()
-        repository.tap(id, 11, Change.FLAG)
+        repository.tap(id, 5, 11, Change.FLAG)
         next(flush().let { gmail().opens(3, with = "SELECT", validity = 6).leaves() })
-        repository.tap(id, 12, Change.MARK_READ)
+        repository.tap(id, 5, 12, Change.MARK_READ)
         val box = box(id)
         assertEquals(Triple(emptyList<Message>(), emptyList<PendingOp>(), null), Triple(box.messages, box.queue, box.account.lastCheckedAt), "rows, changes and time")
         next(gmail().opens(1, validity = 6).lists(1, 12..12).texts(12L..12L).leaves())
         repository.check()
         assertEquals(listOf(12L) to 6L, box(id).run { shown() to account.uidValidity }, "and listed anew at once")
+        clock.pass(16 * 60)
+        next(gmail().opens(1, validity = 7).lists(1, 12..12).on("UID FETCH 12 (BODYSTRUCTURE)", "* 1 FETCH (UID 12 BODYSTRUCTURE (\"IMAGE\" \"PNG\" NIL NIL NIL \"BASE64\" 7))").leaves())
+        repository.check()
+        assertEquals(BodyState.NONE to null, box(id).messages.single().body to store.text(id, 12), "never the text of the message that had its number before")
     }
 
     @Test

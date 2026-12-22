@@ -11,17 +11,18 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M4, storage. Branch `m4/data`.
+- **Now:** M4 is built; M5, the screens, is next.
 - **Done:** M0 to M3 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
-  queued changes, all on a plain JVM. No storage and no screen yet: the tool still shows the scaffold's.
-- **Next:** Room, the Keystore, the repository. It must refuse to take back a change that a running session has already
-  picked up, and clear the last check time when a result says `reset`.
+  queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
+- **Next:** M5. Screens call the repository through `act`, except for a sign-in, which ends with its screen. The
+  repository needs one instance for the process, with a supervised scope. A real sign-in on the phone is still to be made.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.
-- **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
-- **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
-  screen. Nothing here has run on a device or an emulator.
+- **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine and the storing rules.
+- **On the phone:** the Keystore, the character sets, the certificate check and the store have been run on a Light Phone
+  III in a build that is not in this repo. There, `MailRepositoryTest` runs against Room instead of `FakeStore`.
+- **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample screen.
 
 ## Purpose
 
@@ -47,7 +48,9 @@ Phone III (Android 14) in December 2026.
   (`plugin/src/main/resources/com/thelightphone/plugin/allowed-dependencies.txt`), and the check covers
   test configurations too. So second implementations live in a separate harness project.
 - Character-set names resolve differently on the phone and on a desktop JDK (probe). The tool maps
-  labels through its own table; a device check follows in M4.
+  labels through its own table, and every decoder in it exists on the phone (device check, M4).
+- LightOS gives a sideloaded tool a service token and lets it use the SDK's code scanner, after its own
+  camera permission screen (device check, M4).
 - Gmail's greeting carries no capability list and iCloud's does. Gmail advertises `MOVE`; iCloud does
   not, but has `UIDPLUS`. Both have `ESEARCH`. iCloud answers `EXAMINE` with `[READ-WRITE]`.
 
@@ -72,8 +75,7 @@ serverPackage = "com.lightos"
  ui  (Compose, sdk:ui)  ->  data  (Room, Keystore)  ->  engine  (pure Kotlin)
 ```
 
-Under `tool/src/main/kotlin/dev/tyler/mailbox/engine/`. This is the layout being built; State says how far
-it has got:
+Under `tool/src/main/kotlin/dev/tyler/mailbox/engine/`:
 
 - `net/`: the dialer, the only user of `javax.net.ssl`; the certificate name check; the deadline.
 - `imap/`: wire, values, response codes, envelope, body structure, mailbox list, searches, session.
@@ -84,7 +86,10 @@ it has got:
 The server does the parsing: `ENVELOPE`, `BODYSTRUCTURE` and `BODY.PEEK[part]<0.N>` mean no message
 is ever downloaded whole and no header or multipart parser is needed.
 
-`data/` and `ui/` do not exist yet (M4, M5).
+Under `data/`: `MailRepository`, the only caller of the engine, with one connection at a time; `Changes`, the pure rules
+for what a tap or a session leaves in the store; `MailStore` and its Room version; `SecretStore` and its key.
+
+`ui/` does not exist yet (M5).
 
 ## Behavior
 
@@ -112,7 +117,8 @@ mailbox but INBOX.
 - [x] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
 - [x] **M3 Session and sync.** *G3:* every scripted-server case passes and recorded sessions replay green.
 - [x] **Checkpoint 1.** Reviewed by the author on 22 December 2026.
-- [ ] **M4 Data.** *G4:* Keystore round trip, TLS control and character-set table pass on the phone.
+- [x] **M4 Data.** *G4:* Keystore round trip, TLS control and character-set table pass on the phone. A real
+  sign-in waits for the screens.
 - [ ] **M5 Screens.**
 - [ ] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
 - [ ] **Checkpoint 2. Stop.** The author decides whether and how to submit.

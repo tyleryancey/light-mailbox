@@ -113,7 +113,7 @@ internal interface MailDao {
     @Transaction @Query("$HEADS WHERE id = :id")
     suspend fun read(id: Long): MailboxRows?
 
-    @Query("SELECT text FROM message WHERE accountId = :id AND uid = :uid")
+    @Query("SELECT text FROM message WHERE accountId = :id AND uid = :uid AND body = 'READY'")
     suspend fun text(id: Long, uid: Long): String?
 
     @Query("SELECT secret FROM account WHERE id = :id")

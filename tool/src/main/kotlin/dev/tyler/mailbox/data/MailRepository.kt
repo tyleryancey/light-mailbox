@@ -18,14 +18,17 @@ import dev.tyler.mailbox.engine.sync.Trouble
 import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.dueAccounts
 import dev.tyler.mailbox.engine.sync.dueOps
-import dev.tyler.mailbox.engine.sync.releaseHeld
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,8 +37,8 @@ import kotlinx.coroutines.withContext
 /** The account being checked, and those still to come. */
 data class Checking(val current: Long, val next: List<Long>)
 
-/** Load 25 more, running for [id] while [problem] is null, or how it failed. */
-data class Loading(val id: Long, val problem: Problem?, val words: String?)
+/** Load 25 more: running while [problem] is null, or how it failed. */
+data class Loading(val problem: Problem?, val words: String?)
 
 sealed interface AddResult {
     class Added(val id: Long) : AddResult
@@ -73,15 +76,23 @@ class MailRepository(
     private var sending: Set<PendingOp> = emptySet()
     private var sendingFor: Long? = null
 
+    /** What the last session of each account could not send. It takes something newer to try again. Guarded by [desk]. */
+    private val unsent = HashMap<Long, Set<PendingOp>>()
+
     val mailboxes: Flow<List<Mailbox>> = store.mailboxes
 
     private val checkingNow = MutableStateFlow<Checking?>(null)
     val checking: StateFlow<Checking?> = checkingNow
 
-    private val loadingNow = MutableStateFlow<Loading?>(null)
-    val loading: StateFlow<Loading?> = loadingNow
+    private val loadingNow = MutableStateFlow<Map<Long, Loading>>(emptyMap())
 
-    /** Runs [action] to its end, even if the screen that asked for it closes. */
+    /** By account. */
+    val loading: StateFlow<Map<Long, Loading>> = loadingNow
+
+    /**
+     * Runs [action] to its end, even if the screen that asked for it closes. Screens use this for everything but a
+     * sign-in, which ends with its screen.
+     */
     fun act(action: suspend MailRepository.() -> Unit) {
         scope.launch { action() }
     }
@@ -115,18 +126,20 @@ class MailRepository(
     }
 
     private suspend fun signedIn(provider: Provider, address: String, password: String, keep: suspend (SignedIn, ByteArray) -> AddResult): AddResult {
-        val outcome = line.withLock { connected { sync.checkSignIn(provider, Credentials(address, password), it) } }
-        return when (outcome) {
-            is Outcome.Done -> {
-                val secret = try {
-                    withContext(io) { secrets.seal(password) }
-                } catch (e: SecretStore.Unavailable) {
-                    return AddResult.NotStored
+        // The line is held until the password is stored, so that a check that is waiting for it does not try the old one.
+        return line.withLock {
+            when (val outcome = connected { sync.checkSignIn(provider, Credentials(address, password), it) }) {
+                is Outcome.Done -> {
+                    val secret = try {
+                        withContext(io) { secrets.seal(password) }
+                    } catch (e: SecretStore.Unavailable) {
+                        return AddResult.NotStored
+                    }
+                    keep(outcome.value, secret)
                 }
-                keep(outcome.value, secret)
+                is Outcome.Failed -> problem(outcome.trouble).let { (problem, words) -> AddResult.Failed(problem, words) }
+                Outcome.NothingToDo -> AddResult.NotStored
             }
-            is Outcome.Failed -> problem(outcome.trouble).let { (problem, words) -> AddResult.Failed(problem, words) }
-            Outcome.NothingToDo -> AddResult.NotStored
         }
     }
 
@@ -140,6 +153,7 @@ class MailRepository(
         // A check that failed starts no wait.
         val due = dueAccounts(boxes.map { if (it.account.problem == null) it.account.lastCheckedAt else null }, clock.instant()).map { boxes[it].account.id }
         if (due.isEmpty() || !checkingNow.compareAndSet(null, Checking(due.first(), due.drop(1)))) return
+        loadingNow.update { all -> all.filterKeys { it !in due || all.isRunning(it) } }
         try {
             due.forEachIndexed { i, id ->
                 checkingNow.value = Checking(id, due.drop(i + 1))
@@ -152,38 +166,65 @@ class MailRepository(
 
     /** Adds the 25 messages below the last one listed. */
     suspend fun loadMore(id: Long) {
-        val box = store.read(id) ?: return
-        if (box.messages.isEmpty() || !canLoadMore(box.account.depth, box.account.isEnd) || loadingNow.value?.problem == null && loadingNow.value != null) return
-        loadingNow.value = Loading(id, null, null)
+        if (store.read(id)?.canLoadMore != true) return
+        val before = loadingNow.getAndUpdate { if (it.isRunning(id)) it else it + (id to Loading(null, null)) }
+        if (before.isRunning(id)) return
         var failure: Loading? = null
         try {
-            failure = session(id, wasCheck = false, sync::loadMore) { b, result -> b.afterLoad(result) }?.let { (problem, words) -> Loading(id, problem, words) }
+            failure = session(id, wasCheck = false, sync::loadMore, isWorthIt = { box, _ -> box.canLoadMore }) { b, result -> b.afterLoad(result) }?.let { (problem, words) -> Loading(problem, words) }
         } finally {
-            loadingNow.value = failure
+            loadingNow.update { if (failure == null) it - id else it + (id to failure) }
         }
     }
 
-    /** Changes the row, and sends the change: at once, or for a move when its eight seconds are over. */
-    suspend fun tap(id: Long, uid: Long, change: Change) {
-        desk.withLock { store.update(id) { Write(it.afterTap(uid, change, clock.instant())) } }
+    /**
+     * Changes the row, and sends the change: at once, or for a move when its eight seconds are over. [uidValidity] is
+     * the one of the list on screen.
+     */
+    suspend fun tap(id: Long, uidValidity: Long, uid: Long, change: Change) {
+        var made: PendingOp? = null
+        desk.withLock {
+            store.update(id) { box -> Write(box.afterTap(uidValidity, uid, change, clock.instant()).also { made = if (it === box) null else it.queue.last() }) }
+        }
+        val op = made ?: return
         scope.launch {
-            if (change.isMove) wait(Limits.HOLD_MS + HOLD_MARGIN_MS)
+            if (change.isMove) {
+                wait(Limits.HOLD_MS)
+                // The clock may have been corrected in the meantime. What counts is that the wait is over.
+                if (!release(id) { listOf(op) }) return@launch
+            }
             flush(id)
         }
     }
 
     suspend fun undo(id: Long, uid: Long) {
-        desk.withLock { store.update(id) { Write(it.afterUndo(uid, if (sendingFor == id) sending else emptySet(), clock.instant())) } }
+        desk.withLock { store.update(id) { it.afterUndo(uid, sending(id), clock.instant()).let(::Write) } }
     }
 
-    /** Ends the offer to undo, as opening a message or leaving the list does. */
+    /** Ends the offer to undo, as opening a message or leaving the list does. With nothing held, no connection is made. */
     suspend fun release(id: Long) {
-        desk.withLock { store.update(id) { Write(it.copy(queue = releaseHeld(it.queue, clock.instant()))) } }
-        scope.launch { flush(id) }
+        if (release(id) { box -> box.queue.filter { it.change.isMove } }) scope.launch { flush(id) }
     }
 
+    /** Whether there was a move to release. One that is being sent is left as it is, so that its answer still finds it. */
+    private suspend fun release(id: Long, which: (Mailbox) -> List<PendingOp>): Boolean = desk.withLock {
+        var any = false
+        store.update(id) { box ->
+            val held = which(box).filter { it in box.queue && it !in sending(id) }
+            any = held.isNotEmpty()
+            Write(box.afterHold(held, clock.instant()))
+        }
+        any
+    }
+
+    private fun sending(id: Long): Set<PendingOp> = if (sendingFor == id) sending else emptySet()
+
+    /** Of several taps that wait for the line, the first sends them all. If it could not, the others do not try again. */
     private suspend fun flush(id: Long) {
-        session(id, wasCheck = false, sync::flush, isWorthIt = { box, due -> due.isNotEmpty() && box.account.problem?.isAboutPassword != true }) { box, result -> Write(box.afterFlush(result)) }
+        session(
+            id, wasCheck = false, sync::flush,
+            isWorthIt = { box, due -> !unsent[id].orEmpty().containsAll(due) && box.account.problem?.isAboutPassword != true },
+        ) { box, result -> Write(box.afterFlush(result)) }
     }
 
     /**
@@ -199,6 +240,7 @@ class MailRepository(
             val box = mail.read(id) ?: return null
             val due = dueOps(box.queue, clock.instant())
             if (!isWorthIt(box, due)) return null
+            unsent.remove(id)
             sending = due.toSet()
             sendingFor = id
             box to due
@@ -218,6 +260,7 @@ class MailRepository(
                 } else if (outcome is Outcome.Done) {
                     mail.update(id) { store(it, outcome.value) }
                 }
+                if (failed != null) unsent[id] = sending
                 sending = emptySet()
                 failed
             }
@@ -228,14 +271,21 @@ class MailRepository(
 
     /** A fault in the engine must not take the tool down with every check: it counts as a reply that could not be read. */
     private suspend fun <T> connected(run: (Deadline) -> Outcome<T>): Outcome<T> = withContext(io) {
-        Deadline(Limits.SESSION_MS).use {
+        Deadline(Limits.SESSION_MS).use { deadline ->
+            // A blocked read does not notice a cancel. Closing the socket under it does the work.
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { deadline.cancel() } }
             try {
-                run(it)
+                run(deadline).also { deadline.close() }
             } catch (e: RuntimeException) {
                 Outcome.Failed(Trouble.Unreadable, emptyList())
+            } finally {
+                watch.cancel()
             }
         }
     }
+
+    private val Mailbox.canLoadMore: Boolean get() = messages.isNotEmpty() && canLoadMore(account.depth, account.isEnd)
+    private fun Map<Long, Loading>.isRunning(id: Long): Boolean = get(id)?.let { it.problem == null } == true
 
     private fun Mailbox.state(password: String, due: List<PendingOp>) = AccountState(
         account.provider, Credentials(account.address, password, account.loginName), Targets(account.archive, account.trash), account.uidValidity,
@@ -244,9 +294,4 @@ class MailRepository(
         haveText = messages.filter { it.body != BodyState.UNREADABLE }.map { it.uid }.toSet(),
         queue = due,
     )
-
-    private companion object {
-        /** So that the clock has certainly passed the time when the wait is over. */
-        const val HOLD_MARGIN_MS = 50L
-    }
 }

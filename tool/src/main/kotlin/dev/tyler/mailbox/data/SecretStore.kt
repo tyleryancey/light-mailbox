@@ -1,7 +1,10 @@
 package dev.tyler.mailbox.data
 
+import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -20,16 +23,29 @@ class SecretStore(private val keys: SecretKeys) {
     fun seal(text: String): ByteArray {
         val plain = text.toByteArray()
         try {
-            val cipher = Cipher.getInstance(AES_GCM)
-            cipher.init(Cipher.ENCRYPT_MODE, keys.existing() ?: keys.create())
-            return cipher.iv + cipher.doFinal(plain)
+            return try {
+                encrypted(plain, keys.existing() ?: keys.create())
+            } catch (e: InvalidKeyException) {
+                // The key is there and will never work again, so what it sealed is lost already. A new one takes its place.
+                encrypted(plain, keys.create())
+            } catch (e: UnrecoverableKeyException) {
+                encrypted(plain, keys.create())
+            }
         } catch (e: GeneralSecurityException) {
             throw Unavailable(e)
         } catch (e: ProviderException) {
             throw Unavailable(e)
+        } catch (e: IOException) {
+            throw Unavailable(e)
         } finally {
             plain.fill(0)
         }
+    }
+
+    private fun encrypted(plain: ByteArray, key: SecretKey): ByteArray {
+        val cipher = Cipher.getInstance(AES_GCM)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        return cipher.iv + cipher.doFinal(plain)
     }
 
     /** Null when the key is gone or did not make [sealed]: the password has to be given again. */
@@ -44,6 +60,8 @@ class SecretStore(private val keys: SecretKeys) {
         } catch (e: GeneralSecurityException) {
             null
         } catch (e: ProviderException) {
+            null
+        } catch (e: IOException) {
             null
         }
     }

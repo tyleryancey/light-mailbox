@@ -1,7 +1,10 @@
 package dev.tyler.mailbox.data
 
+import java.io.IOException
+import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.test.Test
@@ -60,5 +63,22 @@ class SecretStoreTest {
     @Test
     fun aPasswordThatCannotBeSealedSaysSo() {
         assertFailsWith<SecretStore.Unavailable>("the caller must not store the account") { SecretStore(Keys(failure = ProviderException("hardware"))).seal(password) }
+    }
+
+    /** The phone can keep a key that it will not use any more. Without a new one, no password could ever be stored again. */
+    @Test
+    fun aKeyThatNoLongerWorksIsReplaced() {
+        for (failure in listOf(InvalidKeyException("invalidated"), UnrecoverableKeyException("damaged"))) {
+            val keys = Keys(failure = failure)
+            val sealed = SecretStore(keys).seal(password)
+            keys.failure = null
+            assertEquals(password to 1, SecretStore(keys).open(sealed) to keys.made, "$failure")
+        }
+        val passing = Keys(failure = ProviderException("busy"))
+        assertFailsWith<SecretStore.Unavailable>("a fault that may pass") { SecretStore(passing).seal(password) }
+        assertEquals(0, passing.made, "does not cost the other accounts their passwords")
+        val disk = Keys(failure = IOException("disk"))
+        assertFailsWith<SecretStore.Unavailable>("a key store that cannot be read") { SecretStore(disk).seal(password) }
+        assertNull(SecretStore(disk).open(ByteArray(40)), "nor opened")
     }
 }

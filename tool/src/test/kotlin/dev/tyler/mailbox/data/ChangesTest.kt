@@ -45,25 +45,25 @@ class ChangesTest {
 
     @Test
     fun nothingIsQueuedForAMessageThatIsNotOnScreen() {
-        val leaving = box(9, 8).afterTap(9, Change.ARCHIVE, now)
-        assertEquals(leaving, leaving.afterTap(9, Change.TRASH, now), "on its way out")
-        assertEquals(leaving, leaving.afterTap(7, Change.FLAG, now), "never there")
+        val leaving = box(9, 8).afterTap(5, 9, Change.ARCHIVE, now)
+        assertEquals(leaving, leaving.afterTap(5, 9, Change.TRASH, now), "on its way out")
+        assertEquals(leaving, leaving.afterTap(5, 7, Change.FLAG, now), "never there")
     }
 
     @Test
     fun undoIsOfferedOnlyWhileTheMoveIsHeld() {
-        val box = box(9, 8, 7).afterTap(9, Change.ARCHIVE, now.minusSeconds(5)).afterTap(8, Change.TRASH, now)
+        val box = box(9, 8, 7).afterTap(5, 9, Change.ARCHIVE, now.minusSeconds(5)).afterTap(5, 8, Change.TRASH, now)
         assertEquals(8, box.undoable(now)?.uid, "the latest")
         assertEquals(8, box.undoable(now.plusSeconds(7))?.uid, "still held")
         assertNull(box.undoable(now.plusSeconds(8)), "over")
-        assertNull(box(9).afterTap(9, Change.FLAG, now).undoable(now), "a flag is not a move")
+        assertNull(box(9).afterTap(5, 9, Change.FLAG, now).undoable(now), "a flag is not a move")
     }
 
     // What the server has answered
 
     @Test
     fun aRefusedChangeIsPutBack() {
-        fun refused(change: Change) = box(9).afterTap(9, change, now).let { it.afterFlush(Flushed(signedIn(), 5, false, listOf(Settled(it.queue.single(), "no")))) }
+        fun refused(change: Change) = box(9).afterTap(5, 9, change, now).let { it.afterFlush(Flushed(signedIn(), 5, false, listOf(Settled(it.queue.single(), "no")))) }
         assertEquals(box(9).messages to emptyList<PendingOp>(), refused(Change.MARK_READ).run { messages to queue }, "unread again")
         assertEquals(box(9).messages to emptyList<PendingOp>(), refused(Change.FLAG).run { messages to queue }, "not flagged")
         assertTrue(refused(Change.ARCHIVE).run { visible == messages && account.changeRefused }, "in sight again, and said")
@@ -72,10 +72,10 @@ class ChangesTest {
     /** Read is on its way when the message is marked unread and then read once more. The row shows the last tap, not the refusal. */
     @Test
     fun aRefusalDoesNotOverruleALaterTap() {
-        val sent = box(9).afterTap(9, Change.MARK_READ, now)
+        val sent = box(9).afterTap(5, 9, Change.MARK_READ, now)
         val refusal = Flushed(signedIn(), 5, false, listOf(Settled(sent.queue.single(), "no")))
-        val unread = sent.afterTap(9, Change.MARK_UNREAD, now.plusSeconds(1))
-        val read = unread.afterTap(9, Change.MARK_READ, now.plusSeconds(2))
+        val unread = sent.afterTap(5, 9, Change.MARK_UNREAD, now.plusSeconds(1))
+        val read = unread.afterTap(5, 9, Change.MARK_READ, now.plusSeconds(2))
         for (later in listOf(unread, read)) assertEquals(later.messages to later.queue, later.afterFlush(refusal).run { messages to queue }, "as last tapped, and still to be sent")
     }
 
