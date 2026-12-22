@@ -71,10 +71,12 @@ class Words2047Test {
 
     @Test
     fun hostileHeadersEndSoon() {
+        words("warm up =?UTF-8?Q?a?=")
         for (bad in listOf("=?ab ", "=?a?X?z", "=?a?Q?z", "=?", "=?=", "=?a?Q??=", "=?a?Q?a?= ")) {
             val started = System.nanoTime()
             words(bad.repeat(256 * 1024 / bad.length) + "?=")
-            assertTrue((System.nanoTime() - started) / 1_000_000 < 500, "256 KB of $bad")
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue(ms < 200, "256 KB of $bad took $ms ms")
         }
     }
 }

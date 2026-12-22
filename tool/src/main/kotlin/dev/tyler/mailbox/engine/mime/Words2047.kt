@@ -54,18 +54,20 @@ private class WordFinder(private val text: String) {
             if (labelEnd >= 0 && end < textFrom) end = text.indexOf("?=", textFrom)
             // Without an end there is no word here and none further on.
             if (labelEnd < 0 || end < 0) return null
-            val label = text.substring(start + 2, labelEnd)
+            val label = text.substring(start + 2, minOf(labelEnd, start + 3 + MAX_LABEL))
             if (label.length in 1..MAX_LABEL && label.none { it.isWhitespace() } && text[labelEnd + 2] == '?') {
-                val body = text.substring(textFrom, end).toByteArray(Charsets.ISO_8859_1)
                 when (text[labelEnd + 1]) {
-                    'Q', 'q' -> return Word(start, end + 2, cleanLabel(label), decodeQ(body))
-                    'B', 'b' -> return Word(start, end + 2, cleanLabel(label), decodeBase64(body))
+                    'Q', 'q' -> return Word(start, end + 2, cleanLabel(label), decodeQ(body(textFrom)))
+                    'B', 'b' -> return Word(start, end + 2, cleanLabel(label), decodeBase64(body(textFrom)))
                 }
             }
             start = text.indexOf("=?", start + 2)
         }
         return null
     }
+
+    /** Copied only once the word is known to be one, since it can be as long as the header. */
+    private fun body(from: Int): ByteArray = text.substring(from, end).toByteArray(Charsets.ISO_8859_1)
 }
 
 /** Quoted-printable as RFC 2047 has it: an underscore is a space, and there are no lines. */
