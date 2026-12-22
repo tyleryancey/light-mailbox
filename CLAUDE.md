@@ -11,11 +11,11 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M0, scaffold. Branch `docs/plan-of-record`.
-- **Done:** repo created from SDK v0.4.7 (`f42dc89`); identity set; docs; `tools/account-code.sh`;
-  `engine/Limits.kt` with the source test that guards the engine's rules.
-  The harness, `light-mailbox-dev`, is a separate local project beside this one and compiles this engine.
-- **Next:** first pull request green, then M1.
+- **Now:** M1, reader and dialer. Branch `m1/reader`.
+- **Done:** M0, merged. In M1: `imap/` reads responses, values, codes, fetch data, envelopes, body
+  structures, mailbox lists and searches; `net/` has the dialer, the name check and the deadline.
+- **Next:** fuzz the reader in the harness, review, pull request, then M2.
+- **Harness:** `light-mailbox-dev`, a separate local project beside this one, compiles this engine.
 - **Not done:** no screen of the tool's own exists. The app that builds today is the SDK's sample
   screen. Nothing here has run on a device or an emulator.
 
@@ -102,7 +102,7 @@ mailbox but INBOX.
 
 ## Milestones and gates
 
-- [ ] **M0 Scaffold.** Repo, docs, helper script, harness beside it.
+- [x] **M0 Scaffold.** Repo, docs, helper script, harness beside it.
 - [ ] **M1 Reader and dialer.** *G1:* each reading rule has passing tests; the dialer refuses a trusted
   certificate for the wrong name, and its own name check refuses on its own.
 - [ ] **M2 Decoding.** *G2:* every decoding case passes on the JVM.
