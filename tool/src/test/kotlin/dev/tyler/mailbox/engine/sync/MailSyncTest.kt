@@ -219,7 +219,7 @@ class MailSyncTest {
     fun loadsTheBlockBelow() {
         val listed = (4_325L downTo 4_301L).toList()
         val server = gmail().opens(240).on("UID SEARCH RETURN (COUNT) UID 4301:4294967295", "* ESEARCH (TAG \"TAG\") UID COUNT 28")
-            .on("FETCH 188:212 $rowItems", *(188..212).map { row(it, 4_000 + it) }.toTypedArray(), "* 241 EXISTS")
+            .on("FETCH 188:212 $rowItems", "* 100 FETCH (UID 4100 FLAGS (\\Seen))", *(188..212).map { row(it, 4_000 + it) }.toTypedArray(), "* 241 EXISTS")
             .on("UID FETCH ${(4_212 downTo 4_188).joinToString(",")} (BODYSTRUCTURE)", *(188..212).map { structure(it, 4_000 + it, "(\"IMAGE\" \"PNG\" NIL NIL NIL \"BASE64\" 9)") }.toTypedArray()).leaves()
         val got = done(sync(server).loadMore(account(listed = listed), deadline()))
         assertEquals((4_212L downTo 4_188L).toList(), got.rows.map { it.uid }, "older ones only")
