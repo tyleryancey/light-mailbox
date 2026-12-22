@@ -89,6 +89,19 @@ class BodyPlanTest {
         assertEquals("1 plain +1", chosen("(${text("PLAIN", 900)}$forwarded \"MIXED\")"), "a forwarded message is one thing")
     }
 
+    /** A page's own pictures come in the same "related" group as the page. A photo sent from a phone does not, though it too says "inline". */
+    @Test
+    fun picturesOfThePageAreNotAttachments() {
+        fun picture(disposition: String) = "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<a@example.com>\" NIL \"BASE64\" 4000 NIL $disposition NIL NIL)"
+        val inline = picture("(\"INLINE\" (\"FILENAME\" \"logo.png\"))")
+        val page = text("HTML", 9000)
+        assertEquals("1 html +0", chosen("($page$inline${picture("NIL")} \"RELATED\")"), "a logo and a banner")
+        assertEquals("1.1.1 html +1", chosen("((($page \"ALTERNATIVE\")$inline \"RELATED\")$pdf \"MIXED\")"), "the PDF only")
+        assertEquals("1 html +1", chosen("($page${picture("(\"ATTACHMENT\" NIL)")} \"RELATED\")"), "one that says it is attached")
+        assertEquals("1 html +1", chosen("($page$pdf \"RELATED\")"), "a file that is no picture")
+        assertEquals("1 plain +2", chosen("(${text("PLAIN", 900)}$inline$inline \"MIXED\")"), "two photos from a phone")
+    }
+
     @Test
     fun whatTheDecoderNeedsToKnow() {
         val plain = assertNotNull(plan(text("PLAIN", 2222, "BASE64", parameters = "(\"CHARSET\" \"UTF-8\" \"DELSP\" \"yes\" \"FORMAT\" \"Flowed\")")).choice)
