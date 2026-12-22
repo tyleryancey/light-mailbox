@@ -5,12 +5,13 @@ import dev.tyler.mailbox.data.Checking
 import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Problem
+import dev.tyler.mailbox.data.canLoadMore
+import dev.tyler.mailbox.data.isRefused
 import dev.tyler.mailbox.data.nextCheckAt
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.mime.shownTime
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
-import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.dueOps
 import java.time.Instant
 import java.time.ZoneId
@@ -62,7 +63,7 @@ fun homeState(boxes: List<Mailbox>, checking: Checking?, sending: Long?, now: In
             )
         },
         button = when {
-            checking != null || boxes.isEmpty() -> null
+            checking != null || boxes.all { it.isRefused } -> null
             next == null -> HomeButton("CHECK", true)
             else -> HomeButton("CHECK AT ${next.format("h:mm", zone)}", false)
         },
@@ -115,7 +116,7 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
     val rows = box.visible
     val held = box.undoable(now)
     val more = when {
-        rows.isEmpty() || !canLoadMore(account.depth, account.isEnd) -> null
+        rows.isEmpty() || !box.canLoadMore -> null
         loading != null && loading.problem == null -> LoadMore.RUNNING
         else -> LoadMore.OFFERED
     }
@@ -140,6 +141,7 @@ fun inboxState(box: Mailbox, loading: Loading?, checking: Checking?, now: Instan
             more == LoadMore.OFFERED && loading?.problem != null -> sentence(loading.problem, loading.words) + " Nothing was loaded."
             more != null -> "That’s the newest ${rows.size}."
             rows.isNotEmpty() && account.isEnd -> "That’s everything in the inbox."
+            rows.isNotEmpty() && box.isRefused -> "That’s the newest ${rows.size}. " + sentence(Problem.PASSWORD_REFUSED, null)
             rows.isNotEmpty() -> "That’s the newest ${rows.size}. Older mail is on a computer."
             account.lastCheckedAt == null -> ""
             account.isEnd -> "Nothing in the inbox."

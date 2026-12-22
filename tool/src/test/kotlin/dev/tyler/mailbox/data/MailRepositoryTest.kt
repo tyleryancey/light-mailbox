@@ -28,6 +28,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,13 +62,15 @@ open class MailRepositoryTest {
         val key = Key()
         val servers = ArrayDeque<() -> Connection>()
         val dialled = ArrayList<Provider>()
+        /** What went wrong in work that nobody waits for, a failed assertion in a server included. */
+        val lost = ArrayList<Throwable>()
         val timers = ArrayList<Pair<Long, CompletableDeferred<Unit>>>()
         var repository = start()
 
         /** As after the phone was switched off: only what is stored is left. */
         fun start() = MailRepository(
             store, SecretStore(key), { provider, deadline -> dialled.add(provider); (servers.removeFirstOrNull() ?: throw MailFailure.NoConnection(null))().also(deadline::guard) },
-            clock, CoroutineScope(Dispatchers.Unconfined), io, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
+            clock, CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> lost.add(e) }), io, { ms -> CompletableDeferred<Unit>().also { timers.add(ms to it) }.await() },
         )
 
         fun next(server: ScriptedServer) = server.also { servers.add(it::connection) }
@@ -87,7 +90,12 @@ open class MailRepositoryTest {
         }
     }
 
-    private fun world(test: suspend World.() -> Unit) = runBlocking { World().test() }
+    private fun world(test: suspend World.() -> Unit) = runBlocking {
+        val world = World()
+        world.test()
+        world.lost.firstOrNull()?.let { throw it }
+        Unit
+    }
 
     private fun auth(name: String) = "AUTHENTICATE PLAIN " + Base64.getEncoder().encodeToString("\u0000$name\u0000$password".toByteArray())
     private fun gmail(name: String = "user@example.com") = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth(name)).on("CAPABILITY", "* CAPABILITY MOVE ESEARCH")
@@ -513,7 +521,7 @@ open class MailRepositoryTest {
     }
 
     @Test
-    fun aRefusedPasswordIsNotTriedAgainByATap() = world {
+    fun aRefusedPasswordIsNeverTriedAgain() = world {
         val id = checked()
         next(ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no"))
         repository.tap(id, 5, 12, Change.MARK_READ)
@@ -521,9 +529,48 @@ open class MailRepositoryTest {
         dialled.clear()
         repository.tap(id, 5, 12, Change.FLAG)
         assertEquals(0 to 2, dialled.size to box(id).queue.size, "queued, not sent: enough refusals can lock an account")
+        clock.pass(16 * 60)
+        repository.check()
+        store.update(id) { Write(it.copy(account = it.account.copy(isEnd = false))) }
+        repository.loadMore(id)
+        assertEquals(0, dialled.size, "nor by CHECK, nor by LOAD 25 MORE")
+        next(gmail().on("LIST \"\" \"*\"", "* LIST (\\All) \"/\" All", "* LIST (\\Trash) \"/\" Bin").leaves())
+        assertIs<AddResult.Added>(repository.changePassword(id, password), "until there is a new one")
         next(gmail().opens(3, with = "SELECT").on("UID STORE 12 +FLAGS.SILENT (\\Seen)").on("UID STORE 12 +FLAGS.SILENT (\\Flagged)").lists(3, 10..12).leaves())
         repository.check()
-        assertNull(box(id).account.problem, "a press of CHECK tries again, although the last good check is recent")
+        assertEquals(null to 0, box(id).run { account.problem to queue.size }, "then CHECK works, and takes the changes along")
+    }
+
+    @Test
+    fun aRefusedAccountDoesNotHoldUpTheOthers() = world {
+        val refused = account()
+        val other = account("b@example.com")
+        store.update(refused) { Write(it.copy(account = it.account.copy(problem = Problem.PASSWORD_REFUSED))) }
+        dialled.clear()
+        next(gmail("b@example.com").opens(0).leaves())
+        repository.check()
+        assertEquals(1, dialled.size, "one connection")
+        assertEquals(clock.at, box(other).account.lastCheckedAt, "for the other")
+    }
+
+    /** The refusal comes to light while a check already waits for the line. */
+    @Test
+    fun aCheckThatWaitsLearnsOfARefusal() = world {
+        val id = checked()
+        clock.pass(16 * 60)
+        val check = Thread { runBlocking { repository.check() } }
+        var waited = false
+        servers.add {
+            check.start()
+            val end = System.nanoTime() + 2_000_000_000
+            while (!waited && System.nanoTime() < end) waited = repository.checking.value != null
+            ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), "TAG NO [AUTHENTICATIONFAILED] no").connection()
+        }
+        repository.tap(id, 5, 12, Change.MARK_READ)
+        check.join(2_000)
+        assertTrue(waited, "a check was waiting")
+        assertEquals(Problem.PASSWORD_REFUSED, box(id).account.problem, "refused")
+        assertEquals(1 to null, dialled.size to repository.checking.value, "the check ends without connecting")
     }
 
     @Test

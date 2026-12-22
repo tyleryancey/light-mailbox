@@ -65,6 +65,9 @@ class WordsTest {
         assertEquals(HomeButton("CHECK", true), home(box(), box(account(2, problem = Problem.NO_CONNECTION))).button, "one that failed can be tried at once")
         assertEquals(checkedAt.plusSeconds(900), home(box()).changesAt, "when to look again")
         assertNull(home(box(account(checked = null))).changesAt, "nothing to wait for")
+        val refused = box(account(2, checked = checkedAt.minusSeconds(3600), problem = Problem.PASSWORD_REFUSED))
+        assertEquals(HomeButton("CHECK AT 9:57", false), home(box(), refused).button, "a refused account is left out")
+        assertNull(home(refused).button, "and alone there is nothing to check: its row says what to do")
     }
 
     @Test
@@ -134,6 +137,9 @@ class WordsTest {
         assertEquals("That\u2019s the newest 25." to LoadMore.OFFERED, end(box(messages = rows)), "more to load")
         assertEquals("That\u2019s the newest 25." to LoadMore.RUNNING, end(box(messages = rows), Loading(null, null)), "running")
         assertEquals("No connection. Nothing was loaded." to LoadMore.OFFERED, end(box(messages = rows), Loading(Problem.NO_CONNECTION, null)), "failed, and can be tried again")
+        assertEquals("That\u2019s the newest 25. The app password was refused." to null, end(box(account(problem = Problem.PASSWORD_REFUSED), rows)), "nothing more with that password")
+        assertEquals("That\u2019s the newest 25. The app password was refused." to null, end(box(account(problem = Problem.PASSWORD_REFUSED), rows), Loading(Problem.PASSWORD_REFUSED, null)), "the same if it was this that found out")
+        assertEquals("That\u2019s the newest 25." to LoadMore.OFFERED, end(box(account(problem = Problem.NO_ANSWER), rows)), "another problem may be over")
         assertEquals("That\u2019s the newest 100. Older mail is on a computer." to null, end(box(account(depth = 100), (1L..100L).map { message(it) })), "at the most")
         assertEquals("That\u2019s everything in the inbox." to null, end(box(account(isEnd = true))), "all of it")
         assertEquals("Nothing in the inbox." to null, end(box(account(isEnd = true), emptyList())), "empty")

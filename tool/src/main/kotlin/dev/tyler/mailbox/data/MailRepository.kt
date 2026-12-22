@@ -15,7 +15,6 @@ import dev.tyler.mailbox.engine.sync.Outcome
 import dev.tyler.mailbox.engine.sync.PendingOp
 import dev.tyler.mailbox.engine.sync.SignedIn
 import dev.tyler.mailbox.engine.sync.Trouble
-import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.dueOps
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
@@ -165,7 +164,7 @@ class MailRepository(
         try {
             due.forEachIndexed { i, id ->
                 checkingNow.value = Checking(id, due.drop(i + 1))
-                session(id, wasCheck = true, sync::check) { box, result -> box.afterCheck(result, clock.instant()) }
+                session(id, wasCheck = true, sync::check, isWorthIt = { box, _ -> !box.isRefused }) { box, result -> box.afterCheck(result, clock.instant()) }
             }
         } finally {
             checkingNow.value = null
@@ -293,7 +292,6 @@ class MailRepository(
         }
     }
 
-    private val Mailbox.canLoadMore: Boolean get() = messages.isNotEmpty() && canLoadMore(account.depth, account.isEnd)
     private fun Map<Long, Loading>.isRunning(id: Long): Boolean = get(id)?.let { it.problem == null } == true
 
     private fun Mailbox.state(password: String, due: List<PendingOp>) = AccountState(

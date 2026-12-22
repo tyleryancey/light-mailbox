@@ -11,11 +11,13 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M5, the screens. Branch `m5/screens`.
-- **Done:** M0 to M4 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** M6, the device pass. Branch `m6/device`.
+- **Done:** M0 to M5 and Checkpoint 1. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
   `ui/` has every screen. They have been walked on a Light Phone III with invented mail only.
-- **Next:** the author chooses the Message bar on the phone; then M6, the device pass with a real sign-in.
+- **Decided on the phone (22 Dec 2026):** the Message bar is the five icons. Nothing connects for an account whose app
+  password was refused until it has a new one.
+- **Next:** a real sign-in and a short live run by the author, then Checkpoint 2.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.

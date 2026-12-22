@@ -4,6 +4,7 @@ import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.PendingOp
+import dev.tyler.mailbox.engine.sync.canLoadMore
 import dev.tyler.mailbox.engine.sync.canUndo
 import dev.tyler.mailbox.engine.sync.dueAccounts
 import dev.tyler.mailbox.engine.sync.nextCheckAt
@@ -50,11 +51,16 @@ data class Message(
     val attachments: Int,
 )
 
-/** Those that CHECK would connect to now. A check that failed starts no wait. */
-fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = dueAccounts(map { it.lastGoodCheck }, now).map(::get)
+/** Those that CHECK would connect to now. A check that failed starts no wait, but a refused password is not tried again. */
+fun List<Mailbox>.dueNow(now: Instant): List<Mailbox> = filterNot { it.isRefused }.let { all -> dueAccounts(all.map { it.lastGoodCheck }, now).map(all::get) }
 
-/** When CHECK is next worth pressing, or null if it is now. */
-fun List<Mailbox>.nextCheckAt(now: Instant): Instant? = nextCheckAt(map { it.lastGoodCheck }, now)
+/** When CHECK is next worth pressing, or null if it is now, or if it never is. */
+fun List<Mailbox>.nextCheckAt(now: Instant): Instant? = nextCheckAt(filterNot { it.isRefused }.map { it.lastGoodCheck }, now)
+
+/** Nothing connects for such an account until it has a new password: enough refusals can lock it. */
+val Mailbox.isRefused: Boolean get() = account.problem == Problem.PASSWORD_REFUSED
+
+val Mailbox.canLoadMore: Boolean get() = messages.isNotEmpty() && !isRefused && canLoadMore(account.depth, account.isEnd)
 
 private val Mailbox.lastGoodCheck: Instant? get() = account.lastCheckedAt.takeIf { account.problem == null }
 
