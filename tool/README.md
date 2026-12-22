@@ -10,8 +10,9 @@ read-mostly mail reader.
   ones can be asked for at a time; at 100 the list ends in a sentence, and the next check returns it to 25.
   There is no background work, no notification and no badge.
 - **Not browser-adjacent:** native Compose. No WebView. HTML mail is reduced to text on the phone. No link
-  can be followed and nothing is loaded from the web. Attached files are listed by name, kind and size. A text file can be
-  fetched from the mail server with a tap and read as text; it is deleted when you leave it.
+  can be followed and nothing is loaded from the web. Attached files are listed by name, kind and size. A picture, a sound or
+  a text file can be fetched from the mail server with a tap and opened in the tool; it is deleted when you leave it.
+  PDF, video and all other files are not opened.
 - **Not messaging:** it cannot write, reply or forward. It can change only the message on screen: read or
   unread, a flag, archive, or move to Trash. It cannot erase mail.
 - **Not commercial:** open source, no account of ours, no ads, no telemetry.

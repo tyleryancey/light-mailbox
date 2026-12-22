@@ -21,6 +21,7 @@ class ZoomTest {
         assertEquals(listOf(2f, -60f, 0f), near.by(1f, 0f, 0f, 40f, 40f).run { listOf(scale, x, y) }, "it moves sideways; it is not higher than its place yet")
         assertEquals(listOf(200f, -200f), listOf(near.by(1f, 0f, 0f, 999f, 0f).x, near.by(1f, 0f, 0f, -999f, 0f).x), "up to its edges")
         assertEquals(200f, whole.by(4f, 200f, 200f, 0f, 999f).y, "and up and down once it is higher")
+        assertEquals(-150f, whole.by(4f, 200f, 250f, 0f, 0f).y, "at 250, which is 50 below the middle")
     }
 
     @Test
