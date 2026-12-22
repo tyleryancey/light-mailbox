@@ -78,6 +78,7 @@ class MailSync(
             if (work.isReset) return@session Fetched.GONE
             var from = 0L
             var kept = 0L
+            var wasShort = false
             fun keep(bytes: ByteArray): Boolean {
                 kept += bytes.size
                 if (kept > Limits.FILE_BYTES) return false
@@ -86,11 +87,13 @@ class MailSync(
             }
             while (true) {
                 val piece = work.session.piece(uid, file.section, from, Limits.PIECE_BYTES)
-                // The size it was said to have is only believed when nothing comes at all.
-                if (piece == null && (from == 0L || from < file.encodedSize)) return@session Fetched.GONE
-                if (piece != null && !keep(decoder.next(piece))) return@session Fetched.TOO_LARGE
-                if (piece == null || piece.size < Limits.PIECE_BYTES) break
+                // The size it was said to have can be wrong either way. A message that is gone does not give a short piece first.
+                if (piece == null && (from == 0L || (from < file.encodedSize && !wasShort))) return@session Fetched.GONE
+                if (piece == null || piece.isEmpty()) break
+                if (!keep(decoder.next(piece))) return@session Fetched.TOO_LARGE
                 from += piece.size
+                wasShort = piece.size < Limits.PIECE_BYTES
+                if (wasShort && from >= file.encodedSize) break
                 // What decodes to nothing would go on until the time is up.
                 if (from > Limits.FILE_BYTES * MOST_ENCODED) return@session Fetched.TOO_LARGE
             }

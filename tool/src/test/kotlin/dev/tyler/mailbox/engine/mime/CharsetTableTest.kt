@@ -20,7 +20,7 @@ class CharsetTableTest {
     fun latinOneAndAsciiAreReadAsWindows() {
         for (label in listOf("iso-8859-1", "us-ascii", "ascii", "latin1", "windows-1252")) {
             assertEquals("\u201chi\u201d", decodeText(hex("93 68 69 94"), label), label)
-            assertEquals("\u00c3\u00a9", decodeText(hex("C3 A9"), label), "$label is taken at its word, with no guessing")
+            if ("ascii" !in label) assertEquals("\u00c3\u00a9", decodeText(hex("C3 A9"), label), "$label is taken at its word, with no guessing")
         }
     }
 
@@ -63,5 +63,13 @@ class CharsetTableTest {
     fun aByteOrderMarkIsNotText() {
         assertEquals("a", decodeText(hex("EF BB BF 61"), "utf-8"), "UTF-8")
         assertEquals("a", decodeText(hex("FF FE 61 00"), "utf-16"), "UTF-16")
+    }
+
+    /** Some servers say so of any part that names no character set. */
+    @Test
+    fun asciiThatIsNot() {
+        assertEquals("caf\u00e9", decodeText("caf\u00e9".toByteArray(), "US-ASCII"), "UTF-8, which it proves itself")
+        assertEquals("caf\u00e9", decodeText("caf\u00e9".toByteArray(Charsets.ISO_8859_1), "us-ascii"), "or else what old programs write")
+        assertEquals("caf\u00c3\u00a9", decodeText("caf\u00e9".toByteArray(), "iso-8859-1"), "any other label is believed")
     }
 }

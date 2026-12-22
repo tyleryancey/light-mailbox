@@ -23,13 +23,17 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,6 +81,10 @@ class MailRepository(
     /** What the running session has picked up. Guarded by [desk]. */
     private var sending: Set<PendingOp> = emptySet()
     private val sendingFor = MutableStateFlow<Long?>(null)
+
+    /** Whoever is waiting for a file. */
+    @Volatile
+    private var fetching: Job? = null
 
     /** The account whose session is running, whatever for. Its waiting changes are on their way. */
     val connectedTo: StateFlow<Long?> = sendingFor
@@ -224,7 +232,28 @@ class MailRepository(
      * of the list on screen. Waiting changes are left alone, and so is what is known about them. [onBytes] is told how
      * many bytes of the file are here.
      */
-    suspend fun fetch(id: Long, uidValidity: Long, uid: Long, wanted: Attached, onBytes: (Long) -> Unit): Fetching = line.withLock {
+    suspend fun fetch(id: Long, uidValidity: Long, uid: Long, wanted: Attached, onBytes: (Long) -> Unit): Fetching {
+        val mine = currentCoroutineContext().job
+        fetching = mine
+        return try {
+            line.withLock { fetchOnLine(id, uidValidity, uid, wanted, onBytes) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The database would not answer: a full disk, say.
+            Fetching.NotStored
+        } finally {
+            if (fetching === mine) fetching = null
+        }
+    }
+
+    /** For when the tool's first screen opens: the system can close its window without telling the screens that were on it. */
+    fun dropFiles() {
+        fetching?.cancel()
+        shelf.clear()
+    }
+
+    private suspend fun fetchOnLine(id: Long, uidValidity: Long, uid: Long, wanted: Attached, onBytes: (Long) -> Unit): Fetching {
         val box = store.read(id)
         if (box == null || box.account.uidValidity != uidValidity) return Fetching.Gone
         if (box.isRefused) return Fetching.Failed(Problem.PASSWORD_REFUSED, null)
@@ -232,6 +261,7 @@ class MailRepository(
         val file = shelf.next()
         var isStored = true
         var isWhole = false
+        var refusal: Trouble? = null
         try {
             val outcome = connected(Limits.FILE_SESSION_MS) { deadline ->
                 try {
@@ -242,14 +272,14 @@ class MailRepository(
                             bytes += piece.size
                             onBytes(bytes)
                         }
-                    }
+                    }.also { refusal = (it as? Outcome.Failed)?.trouble as? Trouble.PasswordRefused }
                 } catch (e: IOException) {
                     // What goes wrong with the server is an outcome. This is the phone, which is full.
                     isStored = false
                     Outcome.NothingToDo
                 }
             }
-            when {
+            return when {
                 !isStored -> Fetching.NotStored
                 outcome is Outcome.Done -> when (outcome.value) {
                     Fetched.WHOLE -> Fetching.Here(file).also { isWhole = true }
@@ -258,13 +288,22 @@ class MailRepository(
                 }
                 else -> {
                     val (problem, words) = if (outcome is Outcome.Failed) problem(outcome.trouble) else Problem.UNREADABLE to null
-                    // A refused password must not be tried by anything else either.
-                    if (problem.isAboutPassword) desk.withLock { store.update(id) { Write(it.afterFailure(problem, words, emptyList(), wasCheck = false)) } }
                     Fetching.Failed(problem, words)
                 }
             }
         } finally {
             if (!isWhole) file.delete()
+            refusal?.let { keepRefusal(id, it) }
+        }
+    }
+
+    /** Nothing else may try that password either, so this is written down even if whoever asked has gone. */
+    private suspend fun keepRefusal(id: Long, refusal: Trouble) = withContext(NonCancellable) {
+        try {
+            val (problem, words) = problem(refusal)
+            desk.withLock { store.update(id) { Write(it.afterFailure(problem, words, emptyList(), wasCheck = false)) } }
+        } catch (e: Exception) {
+            // Then the next check finds out for itself.
         }
     }
 

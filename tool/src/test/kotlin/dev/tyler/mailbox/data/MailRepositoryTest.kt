@@ -739,7 +739,7 @@ open class MailRepositoryTest {
 
     // Files
 
-    private val notes = Attached("2", "../../notes.txt", "text/plain", "base64", 8)
+    private val notes = Attached("2", "../../notes.txt", "text/plain", "base64", 4)
     private fun piece(vararg reply: String) = gmail().opens(3).on("UID FETCH 12 (BODY.PEEK[2]<0.131072>)", *reply)
     private val abc = "* 1 FETCH (UID 12 BODY[2]<0> {4}\r\nQUJD)"
 
@@ -783,10 +783,66 @@ open class MailRepositoryTest {
         assertEquals(emptyList(), dialled, "and nothing tries that password again")
     }
 
-    /** Leaving the screen is how a long one is ended. */
+    /** The phone can fill up at any step. That ends the fetch, and not the tool. */
+    @Test
+    fun aStoreThatFailsEndsOnlyTheFetch() = runBlocking {
+        var isFull = false
+        val inner = newStore()
+        val full = object : MailStore by inner {
+            override suspend fun update(id: Long, secret: ByteArray?, change: (Mailbox) -> Write): Mailbox? = if (isFull) throw IllegalStateException("full") else inner.update(id, secret, change)
+            override suspend fun read(id: Long): Mailbox? = inner.read(id)
+        }
+        World(store = full).run {
+            val id = checked()
+            isFull = true
+            next(refuses())
+            assertEquals(Problem.PASSWORD_REFUSED, assertIs<Fetching.Failed>(repository.fetch(id, 5, 12, notes) { }, "refused").problem, "said, though it could not be written down")
+            isFull = false
+            next(piece(abc).leaves())
+            assertIs<Fetching.Here>(repository.fetch(id, 5, 12, notes) { }, "and the line is free")
+            Unit
+        }
+    }
+
+    /** Even when nobody waits for the answer any more: enough refusals can lock the account. */
+    @Test
+    fun aRefusalIsKeptThoughTheScreenIsGone() = runBlocking {
+        World(Dispatchers.IO).run {
+            val id = checked()
+            var fetching: kotlinx.coroutines.Job? = null
+            val asked = CompletableDeferred<Unit>()
+            val server = refuses()
+            servers.add {
+                val real = server.connection()
+                // The screen closes while the refusal is on its way.
+                val slow = object : InputStream() {
+                    override fun read(): Int = real.input.read().also { if (server.received.isNotEmpty()) { fetching?.cancel(); asked.complete(Unit) } }
+                }
+                Connection(slow, real.output) { }
+            }
+            fetching = launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.LAZY) { repository.fetch(id, 5, 12, notes) { } }
+            fetching.start()
+            withTimeoutOrNull(5_000) { asked.await(); fetching.join() } ?: error("never asked")
+            assertEquals(Problem.PASSWORD_REFUSED, box(id).account.problem, "it is known")
+        }
+    }
+
+    /** The system can close the tool's window without a word to its screens. */
+    @Test
+    fun aNewStartDropsWhatWasOpen() = world {
+        val id = checked()
+        next(piece(abc).leaves())
+        val file = assertIs<Fetching.Here>(repository.fetch(id, 5, 12, notes) { }, "here").file
+        repository.dropFiles()
+        assertFalse(file.exists(), "nobody looks at it any more")
+        next(piece(abc).leaves())
+        assertIs<Fetching.Here>(repository.fetch(id, 5, 12, notes) { }, "and there is room for the next")
+    }
+
+    /** Leaving the screen is how a long one is ended. So is opening the tool anew, when its screens were lost. */
     @Test
     fun aFileNobodyWaitsForIsDropped() = runBlocking {
-        World(Dispatchers.IO).run {
+        for (isLost in listOf(false, true)) World(Dispatchers.IO).run {
             val id = checked()
             val closed = CompletableDeferred<Unit>()
             val asked = CompletableDeferred<Unit>()
@@ -799,7 +855,7 @@ open class MailRepositoryTest {
             val fetching = launch(Dispatchers.Default) { repository.fetch(id, 5, 12, notes) { } }
             withTimeoutOrNull(5_000) { asked.await() } ?: error("never asked")
             assertEquals(1, folder.listFiles().orEmpty().size, "under way")
-            fetching.cancel()
+            if (isLost) repository.dropFiles() else fetching.cancel()
             withTimeoutOrNull(5_000) { fetching.join(); closed.await() } ?: error("still connected")
             assertEquals(emptyList(), folder.listFiles().orEmpty().toList(), "nothing is left of it")
             next(piece(abc).leaves())
