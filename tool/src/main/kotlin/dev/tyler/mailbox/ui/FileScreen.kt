@@ -58,70 +58,94 @@ import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.mime.FileKind
 import dev.tyler.mailbox.engine.mime.MessageText
+import dev.tyler.mailbox.engine.mime.SoundIn
 import dev.tyler.mailbox.engine.mime.fileText
+import dev.tyler.mailbox.engine.mime.soundIn
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface FileState {
     class Getting(val words: String) : FileState
     class Text(val text: MessageText) : FileState
     class Picture(val image: ImageBitmap) : FileState
-    class Sound(val player: LightAudioPlayer) : FileState
+    class Sound(val player: LightAudioPlayer, val canJump: Boolean) : FileState
     class Not(val sentence: String, val canRepeat: Boolean) : FileState
 }
 
-/**
- * As large as is of use on this screen, and upright. Null when this phone cannot read it, or when it is so large that
- * reading it could end the tool.
- */
+/** Upright, and as sharp as is of use here. Null when this phone cannot read it. */
 private fun picture(stored: File): ImageBitmap? = try {
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(stored)) { decoder, info, _ ->
-        val (width, height) = info.size.width to info.size.height
-        if (width.toLong() * height > MOST_PIXELS) throw IllegalStateException("too large")
-        val longer = maxOf(width, height)
-        if (longer > SHARP) decoder.setTargetSampleSize((longer + SHARP - 1) / SHARP)
+        decoder.setTargetSampleSize(everyNth(info.size.width, info.size.height) ?: throw IllegalStateException("too large"))
     }.asImageBitmap()
 } catch (e: IOException) {
     null
 } catch (e: RuntimeException) {
     null
+} catch (e: OutOfMemoryError) {
+    null
 }
 
-/** The longer side of a decoded picture: twice the screen, for looking closer. */
-private const val SHARP = 2_400
-private const val MOST_PIXELS = 150_000_000L
+/** Reading a picture cannot be stopped, and can take much memory. So one at a time, also when its screen has closed. */
+private val reading = Mutex()
+
+private fun sound(stored: File): SoundIn? = try {
+    RandomAccessFile(stored, "r").use { file ->
+        soundIn(file.length()) { at, count ->
+            if (at >= file.length()) return@soundIn ByteArray(0)
+            file.seek(at)
+            ByteArray(minOf(count.toLong(), file.length() - at).toInt()).also(file::readFully)
+        }
+    }
+} catch (e: IOException) {
+    null
+}
+
+private class SdkPlayer(private val made: LightAudioPlayer) : Player {
+    override val position get() = made.positionMs.value
+    override val duration get() = made.durationMs.value
+    override val isPlaying get() = made.isPlaying.value
+    override val hasEnded get() = made.playbackState.value == LightPlaybackState.Ended
+    override fun play() = made.play()
+    override fun pause() = made.pause()
+    override fun seekTo(ms: Long) = made.seekTo(ms)
+    override fun release() = made.release()
+}
 
 /** Fetches one file for as long as its screen is open, and deletes it afterwards. */
 class FileViewModel(private val mail: MailRepository, private val id: Long, private val uidValidity: Long, private val uid: Long, private val file: Attached, private val audio: LightAudio) : LightViewModel<Unit>() {
     private val now = MutableStateFlow<FileState>(FileState.Getting(progress(0, file.bytes)))
     val state: StateFlow<FileState> = now
-    private var here: File? = null
-    private var player: LightAudioPlayer? = null
+    private val opened = Opened.next()
+    private var getting: Job? = null
 
     init {
         get()
     }
 
     fun get() {
-        here?.delete()
+        if (getting?.isActive == true) return
         now.value = FileState.Getting(progress(0, file.bytes))
-        viewModelScope.launch {
+        getting = viewModelScope.launch {
             val result = mail.fetch(id, uidValidity, uid, file) { now.value = FileState.Getting(progress(it, file.bytes)) }
             val stored = (result as? Fetching.Here)?.file
-            here = stored
+            stored?.let(opened::keep)
             now.value = if (stored == null) FileState.Not(sentence(result).orEmpty(), canRepeat(result)) else open(stored)
         }
     }
 
     private suspend fun open(stored: File): FileState = when (file.kind) {
-        FileKind.SOUND -> FileState.Sound(play(stored))
-        FileKind.PICTURE -> withContext(Dispatchers.IO) { picture(stored)?.let(FileState::Picture) ?: FileState.Not(cannotOpen(FileKind.PICTURE), canRepeat = false) }
+        FileKind.SOUND -> withContext(Dispatchers.IO) { sound(stored) }?.let { FileState.Sound(player(stored), it.canJump) } ?: FileState.Not(cannotOpen(FileKind.SOUND), canRepeat = false)
+        FileKind.PICTURE -> withContext(Dispatchers.IO) { reading.withLock { picture(stored) }?.let(FileState::Picture) ?: FileState.Not(cannotOpen(FileKind.PICTURE), canRepeat = false) }
         else -> withContext(Dispatchers.IO) {
             try {
                 // No letter takes more than four bytes.
@@ -134,8 +158,8 @@ class FileViewModel(private val mail: MailRepository, private val id: Long, priv
     }
 
     /** Ready to be played, but silent until it is asked for. */
-    private fun play(stored: File): LightAudioPlayer = audio.newPlayer().also { made ->
-        player = made
+    private fun player(stored: File): LightAudioPlayer = audio.newPlayer().also { made ->
+        opened.keep(SdkPlayer(made))
         made.setSource(stored)
         viewModelScope.launch {
             made.error.first { it != null }
@@ -144,18 +168,15 @@ class FileViewModel(private val mail: MailRepository, private val id: Long, priv
     }
 
     /** Leaving the tool, or a display that goes dark, looks the same from here. */
-    override fun onAppPause() {
-        player?.pause()
-    }
+    override fun onAppPause() = opened.pause()
 
-    override fun onScreenHide(screen: SimpleLightScreen<Unit>) {
-        player?.pause()
-    }
+    override fun onScreenHide(screen: SimpleLightScreen<Unit>) = opened.pause()
 
-    override fun onCleared() {
-        player?.release()
-        here?.delete()
-    }
+    override fun onCleared() = opened.end()
+
+    fun press() = opened.press()
+
+    fun jump(by: Long) = opened.jump(by)
 }
 
 class FileScreen(private val sealedActivity: SealedLightActivity, private val id: Long, private val uidValidity: Long, private val uid: Long, private val row: FileRow) : LightScreen<Unit, FileViewModel>(sealedActivity) {
@@ -171,7 +192,7 @@ class FileScreen(private val sealedActivity: SealedLightActivity, private val id
             bar = when (state) {
                 is FileState.Getting -> listOf(LightBarButton.Text("CANCEL", onClick = { goBack() }))
                 is FileState.Not -> if (state.canRepeat) listOf(LightBarButton.Text("TRY AGAIN", onClick = viewModel::get)) else emptyList()
-                is FileState.Sound -> soundBar(state.player, row.file.canJump)
+                is FileState.Sound -> soundBar(state, viewModel)
                 is FileState.Text, is FileState.Picture -> null
             },
         ) {
@@ -240,18 +261,12 @@ private fun SoundFile(player: LightAudioPlayer) {
 }
 
 @Composable
-private fun soundBar(player: LightAudioPlayer, canJump: Boolean): List<LightBottomBarItem?> {
-    val isPlaying by player.isPlaying.collectAsState()
-    fun jump(by: Long) = player.seekTo((player.positionMs.value + by).coerceIn(0, maxOf(0, player.durationMs.value)))
-    val press = {
-        // At its end it starts over.
-        if (!isPlaying && player.playbackState.value == LightPlaybackState.Ended) player.seekTo(0)
-        if (isPlaying) player.pause() else player.play()
-    }
+private fun soundBar(sound: FileState.Sound, viewModel: FileViewModel): List<LightBottomBarItem?> {
+    val isPlaying by sound.player.isPlaying.collectAsState()
     return listOf(
-        LightBarButton.LightIcon(LightIcons.SKIP_BACKWARD_FIFTEEN, { jump(-15_000) }, "Back 15 seconds").takeIf { canJump },
-        LightBarButton.LightIcon(if (isPlaying) LightIcons.PAUSE else LightIcons.PLAY, press, if (isPlaying) "Pause" else "Play"),
-        LightBarButton.LightIcon(LightIcons.SKIP_FORWARD_FIFTEEN, { jump(15_000) }, "Forward 15 seconds").takeIf { canJump },
+        LightBarButton.LightIcon(LightIcons.SKIP_BACKWARD_FIFTEEN, { viewModel.jump(-15_000) }, "Back 15 seconds").takeIf { sound.canJump },
+        LightBarButton.LightIcon(if (isPlaying) LightIcons.PAUSE else LightIcons.PLAY, viewModel::press, if (isPlaying) "Pause" else "Play"),
+        LightBarButton.LightIcon(LightIcons.SKIP_FORWARD_FIFTEEN, { viewModel.jump(15_000) }, "Forward 15 seconds").takeIf { sound.canJump },
     )
 }
 

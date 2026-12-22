@@ -31,6 +31,10 @@ Keep this section current at every commit, so a fresh session can resume from it
   them while reading: JPEG, PNG, GIF (still), WebP, HEIC, BMP. Sound through the SDK's player: AAC in M4A, MP3, WAV, OGG,
   FLAC, 3GP, and AAC and AMR streams, which cannot jump. Lossless M4A, AIFF and CAF do not play. The list is in
   `Attached.kt`. A sound pauses when its screen or the tool is left, and when the display goes dark.
+- **What the player does not say (seen on the phone):** a file with no sound it can decode counts its seconds in silence
+  and reports no error, and a file without a table of its places starts over at every jump. `SoundIn.kt` therefore reads
+  the file's own bytes first. A picture can take far more memory while it is read than what is kept of it, so there is a
+  limit of 64 million points, and one is read at a time. `Opened` holds what is open and ignores a late touch.
 - **When the reading changes:** raise `TEXT_READER`, and texts already on the phone are fetched again at the next check.
 - **When a table changes:** raise the version in `MailDatabase` and add its step to `STEPS`. Phones in use hold real
   accounts. Run the step on a phone against a database made with the old tables before it is installed.

@@ -31,17 +31,13 @@ data class Attached(
     /** Whether this phone can show or play it. Each kind was tried on one. */
     val opens: Boolean get() = isReadableTransfer(encoding) && (type in OPENED || (type in UNTOLD && ENDINGS[ending]?.second == true))
 
-    /** A sound without a table of its places can only be played from its start. */
-    val canJump: Boolean get() = type !in STREAMS && !(type in UNTOLD && (ending == "aac" || ending == "amr"))
-
     private val ending: String get() = name.substringAfterLast('.', "").lowercase()
 }
 
 private val TEXTS = setOf("text/plain", "text/csv", "text/calendar", "application/ics")
-private val STREAMS = setOf("audio/aac", "audio/x-aac", "audio/aacp", "audio/amr")
-private val OPENED = TEXTS + STREAMS +
+private val OPENED = TEXTS +
     setOf("jpeg", "jpg", "pjpeg", "png", "x-png", "gif", "webp", "heic", "heif", "bmp", "x-ms-bmp").map { "image/$it" } +
-    setOf("mp4", "x-m4a", "m4a", "mpeg", "mp3", "wav", "x-wav", "wave", "vnd.wave", "ogg", "opus", "flac", "x-flac", "3gpp").map { "audio/$it" }
+    setOf("mp4", "x-m4a", "m4a", "mpeg", "mp3", "wav", "x-wav", "wave", "vnd.wave", "ogg", "opus", "flac", "x-flac", "3gpp", "aac", "x-aac", "aacp", "amr").map { "audio/$it" }
 private val UNTOLD = setOf("application/octet-stream", "binary/octet-stream", "application/binary", "application/x-unknown")
 
 /** What a name says of a file, and whether such a file opens here. */

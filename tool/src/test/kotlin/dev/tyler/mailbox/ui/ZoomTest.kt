@@ -37,4 +37,13 @@ class ZoomTest {
         assertEquals(200f to 400f, fitted(1_000, 2_000, 400f, 400f), "a tall one")
         assertEquals(64f to 32f, fitted(32, 16, 400f, 400f), "a small one grows to twice its size and no more")
     }
+
+    /** Every n-th point of it, so that it is sharp enough to look closer and small enough to hold. */
+    @Test
+    fun aLargePictureIsThinnedOut() {
+        assertEquals(listOf(1, 1, 2, 3), listOf(everyNth(800, 600), everyNth(2_401, 1_800), everyNth(4_032, 3_024), everyNth(8_064, 6_048)), "photos")
+        assertEquals(listOf(1, 2), listOf(everyNth(1_080, 8_000), everyNth(1_170, 16_000)), "a long picture of a screen keeps its letters")
+        assertEquals(13, everyNth(1, 100_000), "no side longer than the phone can draw")
+        assertEquals(listOf(3, null, null), listOf(everyNth(8_000, 8_000), everyNth(8_001, 8_000), everyNth(60_000, 60_000)), "and none that takes too much memory to read")
+    }
 }

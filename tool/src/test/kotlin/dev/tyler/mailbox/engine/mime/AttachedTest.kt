@@ -94,9 +94,15 @@ class AttachedTest {
         assertEquals(false, opens("image/jpeg", encoding = "x-uuencode"), "nor what cannot be decoded")
     }
 
+    /** One kind has many names, and mail programs use them all. */
     @Test
-    fun whereASoundCanJump() {
-        fun jumps(type: String, name: String = "") = Attached("1", name, type, "base64", 9).canJump
-        assertEquals(listOf(true, true, false, false, false), listOf(jumps("audio/mp4"), jumps("audio/mpeg"), jumps("audio/amr"), jumps("audio/aac"), jumps("application/octet-stream", "a.amr")), "one without a table of its own would start over")
+    fun everyNameOfAKindThatOpens() {
+        fun opens(type: String) = Attached("1", "", type, "base64", 9).opens
+        val pictures = "jpeg jpg pjpeg png x-png gif webp heic heif bmp x-ms-bmp".split(' ').map { "image/$it" }
+        val sounds = "mp4 x-m4a m4a mpeg mp3 wav x-wav wave vnd.wave ogg opus flac x-flac 3gpp aac x-aac aacp amr".split(' ').map { "audio/$it" }
+        val texts = listOf("text/plain", "text/csv", "text/calendar", "application/ics")
+        assertEquals(emptyList(), (pictures + sounds + texts).filterNot { opens(it) }, "none is forgotten")
+        val endings = "jpg jpeg png gif webp heic heif bmp m4a mp3 aac wav ogg opus flac amr 3gp txt csv ics".split(' ')
+        assertEquals(emptyList(), endings.filterNot { Attached("1", "a.$it", "application/octet-stream", "base64", 9).opens }, "nor by ending")
     }
 }

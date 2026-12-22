@@ -55,7 +55,10 @@ class HomeViewModel(private val mail: MailRepository) : LightViewModel<Unit>() {
 @InitialScreen
 class HomeScreen(sealedActivity: SealedLightActivity) : LightScreen<Unit, HomeViewModel>(sealedActivity) {
     override val viewModelClass: Class<HomeViewModel> get() = HomeViewModel::class.java
-    override fun createViewModel() = HomeViewModel(openMail(lightContext).apply { dropFiles() })
+    override fun createViewModel(): HomeViewModel {
+        Opened.endLast()
+        return HomeViewModel(openMail(lightContext).apply { dropFiles() })
+    }
 
     @Composable
     override fun Content() {

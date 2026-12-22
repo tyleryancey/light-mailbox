@@ -34,3 +34,13 @@ fun fitted(width: Int, height: Int, placeWidth: Float, placeHeight: Float): Pair
     val scale = minOf(placeWidth / width, placeHeight / height, 2f)
     return width * scale to height * scale
 }
+
+/**
+ * Every how many-th point of a picture is kept, across and down: enough of them to look closer, and few enough to hold
+ * and to draw. Null for one that is not even read. Some kinds of picture are held whole while they are read, whatever is
+ * kept: the worst of 64 million points took 550 MB on the phone, for a moment.
+ */
+fun everyNth(width: Int, height: Int): Int? {
+    if (width.toLong() * height > 64_000_000) return null
+    return generateSequence(1) { it + 1 }.first { (width / it).toLong() * (height / it) <= 9_000_000 && maxOf(width, height) / it <= 8_192 }
+}
