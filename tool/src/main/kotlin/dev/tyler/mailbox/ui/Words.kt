@@ -222,7 +222,7 @@ fun fileRow(file: Attached): FileRow {
         FileKind.TEXT -> "Text"
         FileKind.PDF -> "PDF"
         FileKind.VIDEO -> "Video"
-        FileKind.OTHER -> "File"
+        FileKind.OTHER -> if (file.type.startsWith("message/")) "Message" else "File"
     }
     val canOpen = file.opens && file.bytes <= Limits.FILE_BYTES
     val about = listOfNotNull(kind.takeIf { file.name.isNotEmpty() }, shownSize(file.bytes)).joinToString(", ")

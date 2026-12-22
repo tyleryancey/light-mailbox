@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class AttachedTest {
 
@@ -53,6 +54,24 @@ class AttachedTest {
         assertEquals("2p 4", sections("($page${file("IMAGE/PNG", 60_000, id = "\"<a>\"")}${file("IMAGE/PNG", 4_000, id = "\"<b>\"")}${file("IMAGE/PNG", name = attached("\"FILENAME\" \"c.png\""))} \"RELATED\")"), "a picture of the page, unless it is only a logo")
         assertEquals("2 3", sections("($text${file("IMAGE/JPEG", type2 = "(\"NAME\" \"a.jpg\")")}(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 5 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) $text 3 NIL ${attached("\"FILENAME\" \"old.eml\"")} NIL) \"MIXED\")"), "a photo from a phone, and a message sent on")
         assertEquals("", sections(text), "none")
+    }
+
+    /** The list is the only way to a file, so one that says little about itself is on it too. */
+    @Test
+    fun nothingIsLeftOut() {
+        fun rows(structure: String) = files(structure).map { "${it.section} ${it.name} ${it.type}".replace("  ", " ") }
+        val notes = file("TEXT/PLAIN", name = attached("\"FILENAME\" \"notes.txt\"")).replace("\"BASE64\" 90000", "\"BASE64\" 90000 9")
+        val double = "(${file("APPLICATION/APPLEFILE", name = attached("\"FILENAME\" \"notes.txt\""))}$notes \"APPLEDOUBLE\""
+        assertEquals(listOf("2 a.pdf application/pdf"), rows("($text${file("APPLICATION/PDF", name = attached("\"FILENAME\" \"a.pdf\""))} \"MIXED\" (\"NAME\" \"letter\"))"), "a group with a name is no file")
+        assertEquals(listOf("2.2 notes.txt text/plain"), rows("($text$double NIL (\"ATTACHMENT\" NIL)) \"MIXED\")"), "a file from a Mac comes in two halves, and one is of no use")
+        assertEquals(listOf("2.2 notes.txt text/plain"), rows("($text$double) \"MIXED\")"), "with or without a word about it")
+        assertEquals(listOf("2 image/jpeg", "3 application/pdf"), rows("($text${file("IMAGE/JPEG")}${file("APPLICATION/PDF", name = "(\"INLINE\" NIL)")} \"MIXED\")"), "without a name")
+        assertEquals(listOf("1 image/jpeg"), rows(file("IMAGE/JPEG")), "all there is")
+        assertEquals(listOf("2 message/rfc822"), rows("($text(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 5 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) $text 3 NIL (\"INLINE\" NIL) NIL) \"MIXED\")"), "a message sent on")
+        assertEquals(emptyList(), rows("($text${file("APPLICATION/PKCS7-SIGNATURE")} \"SIGNED\")"), "a signature that says nothing is for programs")
+        assertEquals(listOf("2 multipart/mixed"), rows("($text($text \"MIXED\" NIL (\"ATTACHMENT\" NIL)) \"MIXED\")"), "a group that was attached, and has nothing to list, is listed itself")
+        val sly = files("($text(\"IMAGE\" \"JPEG\" (\"CHARSET\" \"${"x".repeat(9_000)}\") NIL NIL \"${"y".repeat(9_000)}\" 9 NIL NIL NIL) \"MIXED\")").single()
+        assertTrue(sly.charset!!.length <= 100 && sly.encoding.length <= 100, "and nobody fills the phone with it")
     }
 
     @Test

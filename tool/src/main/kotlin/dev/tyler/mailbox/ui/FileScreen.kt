@@ -109,6 +109,7 @@ class FileViewModel(private val mail: MailRepository, private val id: Long, priv
     }
 
     fun get() {
+        here?.delete()
         now.value = FileState.Getting(progress(0, file.bytes))
         viewModelScope.launch {
             val result = mail.fetch(id, uidValidity, uid, file) { now.value = FileState.Getting(progress(it, file.bytes)) }

@@ -476,6 +476,7 @@ class MailSyncTest {
     // Files
 
     private val photo = Attached("2", "a.jpg", "image/jpeg", "base64", encodedSize = 131_076)
+    private val small = Attached("2", "a.txt", "text/plain", "base64", encodedSize = 4)
     private fun piece(from: Int, text: String) = "* 1 FETCH (UID 12 BODY[2]<$from> {${text.length}}\r\n$text)"
     private fun pieceOf(from: Int) = "UID FETCH 12 (BODY.PEEK[2]<$from.131072>)"
 
@@ -511,11 +512,20 @@ class MailSyncTest {
         server.finish()
     }
 
+    /** The size it was said to have can be wrong, so a short piece is only believed once nothing follows it. */
+    @Test
+    fun aShortPieceIsNotAlwaysTheLast() {
+        val file = Attached("2", "a.jpg", "image/jpeg", "base64", encodedSize = 9_000)
+        val (outcome, bytes) = fetched(gmail().opens(3).on(pieceOf(0), piece(0, "QUJD")).on(pieceOf(4), piece(4, "REVG")).on(pieceOf(8), piece(8, "")).leaves(), file)
+        assertEquals(Fetched.WHOLE to "ABCDEF", done(outcome) to String(bytes), "both pieces")
+        assertEquals(Fetched.WHOLE, done(fetched(gmail().opens(3).on(pieceOf(0), piece(0, "QUJD")).on(pieceOf(4)).leaves(), file).first), "and no answer is an end too")
+    }
+
     /** Looking at a file sends nothing: the inbox is opened read-only, and what waits goes on waiting. */
     @Test
     fun fetchingAFileChangesNothing() {
         val server = gmail().opens(3, with = "EXAMINE").on(pieceOf(0), piece(0, "QUJD")).leaves()
-        val (outcome, bytes) = fetched(server, state = account(queue = listOf(op(Change.TRASH, 12))))
+        val (outcome, bytes) = fetched(server, small, state = account(queue = listOf(op(Change.TRASH, 12))))
         assertEquals(Fetched.WHOLE to "ABC", done(outcome) to String(bytes), "the file")
         server.finish()
     }
