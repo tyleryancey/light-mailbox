@@ -543,11 +543,12 @@ open class MailRepositoryTest {
 
     @Test
     fun aRefusedAccountDoesNotHoldUpTheOthers() = world {
-        val refused = account()
         val other = account("b@example.com")
+        val refused = account()
         store.update(refused) { Write(it.copy(account = it.account.copy(problem = Problem.PASSWORD_REFUSED))) }
         dialled.clear()
-        next(gmail("b@example.com").opens(0).leaves())
+        val server = gmail("b@example.com").opens(0).leaves()
+        servers.add { assertEquals(Checking(other, emptyList()), repository.checking.value, "the refused one is not next"); server.connection() }
         repository.check()
         assertEquals(1, dialled.size, "one connection")
         assertEquals(clock.at, box(other).account.lastCheckedAt, "for the other")
