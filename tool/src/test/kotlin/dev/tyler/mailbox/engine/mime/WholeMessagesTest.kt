@@ -31,6 +31,7 @@ class WholeMessagesTest {
 
             World atlas
             1962, worn
+
             Road atlas
             1988, clean
             12 Pier Street

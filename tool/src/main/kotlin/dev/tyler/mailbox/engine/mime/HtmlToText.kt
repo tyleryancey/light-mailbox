@@ -96,7 +96,8 @@ private class HtmlReader(private val html: String, private val cut: Boolean, pri
         if (mark != PLAIN && wanted != mark) out.append(PLAIN)
         val next = if (cellsWait) open.find { it.cell?.start == -1 && it.cell.before != null }?.cell else null
         if (next != null) {
-            breaks = maxOf(breaks, 1)
+            // After a tall one there is a blank line, or two columns would read as one list.
+            breaks = maxOf(breaks, if (next.before?.isOneLine == true) 1 else 2)
             next.breakAt = out.length
         }
         if (out.isNotEmpty()) {
