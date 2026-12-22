@@ -222,6 +222,8 @@ class WordsTest {
     fun whatAFileIsCalled() {
         fun row(name: String, type: String, bytes: Long) = fileRow(attached(name, type, bytes)).let { Triple(it.name, it.detail, it.canOpen) }
         assertEquals(Triple("notes.txt", "Text, 12 KB", true), row("notes.txt", "text/plain", 12_300), "one that opens here")
+        assertEquals(Triple("a.jpg", "Picture, 1.4 MB", true), row("a.jpg", "image/jpeg", 1_400_000), "nor is a picture left out")
+        assertEquals(Triple("a.aiff", "Sound, 2 MB. Open this at a computer.", false), row("a.aiff", "audio/aiff", 2_000_000), "a sound this phone cannot play")
         assertEquals(Triple("a.pdf", "PDF, 2.3 MB. Open this at a computer.", false), row("a.pdf", "application/pdf", 2_345_678), "one that does not")
         assertEquals(Triple("big.txt", "Text, 11 MB. Open this at a computer.", false), row("big.txt", "text/plain", 11_000_000), "too large")
         assertEquals(Triple("Video", "5 KB. Open this at a computer.", false), row("", "video/mp4", 5_000), "without a name")
@@ -240,6 +242,12 @@ class WordsTest {
         assertEquals("This message isn\u2019t in the inbox any more.", sentence(Fetching.Gone), "gone")
         assertEquals("This file is larger than 10 MB. Open this at a computer.", sentence(Fetching.TooLarge), "it was larger than it said")
         assertEquals(sentence(Problem.NO_CONNECTION, null), sentence(Fetching.Failed(Problem.NO_CONNECTION, null)), "as for a check")
+    }
+
+    @Test
+    fun whereASoundIs() {
+        assertEquals(listOf("0:00", "0:07", "3:40", "1:02:05"), listOf(0L, 7_999, 220_000, 3_725_000).map(::clock), "as a clock says it")
+        assertEquals("0:07 of 3:40" to "0:07", soundPlace(7_000, 220_000) to soundPlace(7_000, 0), "without a guess when nobody knows")
     }
 
     @Test

@@ -61,6 +61,23 @@ class AttachedTest {
         assertEquals(listOf(FileKind.PICTURE, FileKind.SOUND, FileKind.VIDEO, FileKind.PDF), listOf("image/heic", "audio/mp4", "video/quicktime", "application/pdf").map { kind(it) }, "by type")
         assertEquals(listOf(FileKind.TEXT, FileKind.TEXT, FileKind.TEXT), listOf("text/plain", "text/csv", "text/calendar").map { kind(it) }, "text")
         assertEquals(listOf(FileKind.PICTURE, FileKind.SOUND, FileKind.TEXT, FileKind.PDF, FileKind.OTHER), listOf("a.JPG", "a.m4a", "a.ics", "a.pdf", "a.docx").map { kind("application/octet-stream", it) }, "by name, when the type says nothing")
-        assertEquals(listOf(FileKind.OTHER, FileKind.OTHER, FileKind.OTHER), listOf(kind("image/svg+xml", "a.svg"), kind("text/html", "a.html"), kind("application/zip", "a.jpg")), "what is not read here, whatever it is called")
+        assertEquals(listOf(FileKind.PICTURE, FileKind.OTHER, FileKind.OTHER), listOf(kind("image/svg+xml", "a.svg"), kind("text/html", "a.html"), kind("application/zip", "a.jpg")), "whatever it is called")
+    }
+
+    /** Each of these was tried on the phone. */
+    @Test
+    fun whatOpensHere() {
+        fun opens(type: String, name: String = "", encoding: String = "base64") = Attached("1", name, type, encoding, 9).opens
+        val shown = listOf("image/heic", "image/jpeg", "image/png", "image/gif", "image/webp", "audio/x-m4a", "audio/mpeg", "audio/amr", "audio/ogg", "text/csv")
+        assertEquals(shown, shown.filter { opens(it) }, "these do")
+        assertEquals(emptyList(), listOf("image/svg+xml", "image/tiff", "audio/aiff", "audio/x-caf", "audio/midi", "video/mp4", "application/pdf", "text/html", "message/rfc822").filter { opens(it) }, "these do not")
+        assertEquals(listOf(true, false, false), listOf("a.HEIC", "a.caf", "a.mov").map { opens("application/octet-stream", it) }, "by name, when the type says nothing")
+        assertEquals(false, opens("image/jpeg", encoding = "x-uuencode"), "nor what cannot be decoded")
+    }
+
+    @Test
+    fun whereASoundCanJump() {
+        fun jumps(type: String, name: String = "") = Attached("1", name, type, "base64", 9).canJump
+        assertEquals(listOf(true, true, false, false, false), listOf(jumps("audio/mp4"), jumps("audio/mpeg"), jumps("audio/amr"), jumps("audio/aac"), jumps("application/octet-stream", "a.amr")), "one without a table of its own would start over")
     }
 }
