@@ -91,6 +91,7 @@ class ScriptedServer(vararg greeting: String) {
             """FETCH \d+:(?:\*|\d+) \(UID FLAGS INTERNALDATE RFC822\.SIZE ENVELOPE\)""",
             """UID FETCH $SET \(BODYSTRUCTURE\)""",
             """UID FETCH $SET \(BODY\.PEEK\[\d+(?:\.\d+)*]<0\.(?:12288|98304)>\)""",
+            """UID FETCH \d+ \(BODY\.PEEK\[\d+(?:\.\d+)*]<\d+\.131072>\)""",
             """UID SEARCH (?:RETURN \(COUNT\) )?UID \d+:4294967295""",
             """UID STORE \d+ [+-]FLAGS\.SILENT \(\\(?:Seen|Flagged|Deleted)\)""",
             """UID (?:MOVE|COPY) \d+ "[^"]+"""", """UID EXPUNGE \d+""",

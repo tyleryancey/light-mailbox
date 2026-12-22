@@ -15,8 +15,10 @@ import dev.tyler.mailbox.engine.imap.Targets
 import dev.tyler.mailbox.engine.imap.Wire
 import dev.tyler.mailbox.engine.imap.quoted
 import dev.tyler.mailbox.engine.imap.words
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.mime.BodyChoice
 import dev.tyler.mailbox.engine.mime.BodyPlan
+import dev.tyler.mailbox.engine.mime.TransferDecoder
 import dev.tyler.mailbox.engine.mime.decodeWords
 import dev.tyler.mailbox.engine.mime.isMostlyAddresses
 import dev.tyler.mailbox.engine.mime.messageText
@@ -31,8 +33,9 @@ import java.time.Clock
 import java.util.Base64
 
 /**
- * The four things that connect: a check, loading older mail, sending queued changes, and trying a sign-in. Each is
- * one session on one connection, and gives either everything to store or a reason. Nothing is stored from here.
+ * The five things that connect: a check, loading older mail, sending queued changes, trying a sign-in, and fetching a
+ * file. Each is one session on one connection, and gives either everything to store or a reason. Nothing is stored
+ * from here.
  */
 class MailSync(
     private val dial: (Provider, Deadline) -> Connection,
@@ -60,6 +63,38 @@ class MailSync(
             val block = olderBlock(work.session.exists, atOrAbove, account.listed.size)
             val rows = if (block == null) emptyList() else work.session.rows(block).filter { it.uid!! < oldest }
             work.listing(rows, isEnd = block == null || block.first == 1L)
+        }
+    }
+
+    /**
+     * Gives the content of [file] to [onPiece], decoded and in order. Nothing is changed on the server, and queued
+     * changes stay queued: looking at a file is no reason to send them.
+     */
+    fun fetch(account: AccountState, uid: Long, file: Attached, deadline: Deadline, onPiece: (ByteArray) -> Unit): Outcome<Fetched> {
+        val decoder = TransferDecoder.of(file.encoding) ?: return Outcome.Failed(Trouble.Unreadable, emptyList())
+        val reader = AccountState(account.provider, account.credentials, account.targets, account.uidValidity)
+        return session(reader, deadline) { work ->
+            work.open()
+            if (work.isReset) return@session Fetched.GONE
+            var from = 0L
+            var kept = 0L
+            fun keep(bytes: ByteArray): Boolean {
+                kept += bytes.size
+                if (kept > Limits.FILE_BYTES) return false
+                if (bytes.isNotEmpty()) onPiece(bytes)
+                return true
+            }
+            while (true) {
+                val piece = work.session.piece(uid, file.section, from, Limits.PIECE_BYTES)
+                // The size it was said to have is only believed when nothing comes at all.
+                if (piece == null && (from == 0L || from < file.encodedSize)) return@session Fetched.GONE
+                if (piece != null && !keep(decoder.next(piece))) return@session Fetched.TOO_LARGE
+                if (piece == null || piece.size < Limits.PIECE_BYTES) break
+                from += piece.size
+                // What decodes to nothing would go on until the time is up.
+                if (from > Limits.FILE_BYTES * MOST_ENCODED) return@session Fetched.TOO_LARGE
+            }
+            if (keep(decoder.rest())) Fetched.WHOLE else Fetched.TOO_LARGE
         }
     }
 
@@ -205,12 +240,12 @@ class MailSync(
 
         /** [page] is there when it was asked for instead. If it says less, or did not come, the plain text will do. */
         private fun body(plan: BodyPlan?, bytes: ByteArray?, page: ByteArray?): MessageBody {
-            val attachments = plan?.attachments ?: 0
+            val files = plan?.files.orEmpty()
             val choice = plan?.choice
-            if (plan == null || (choice != null && bytes == null)) return MessageBody(BodyState.UNREADABLE, "", cut = false, attachments)
+            if (plan == null || (choice != null && bytes == null)) return MessageBody(BodyState.UNREADABLE, "", cut = false, files)
             val text = page?.let { messageText(it, plan.instead!!) }?.takeIf { saysEnough(it, bytes!!, choice!!) } ?: choice?.let { messageText(bytes!!, it) }
             // A page of nothing but pictures, or a message that is all subject.
-            return if (text == null || text.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, attachments) else MessageBody(BodyState.READY, text.text, text.cut, attachments)
+            return if (text == null || text.text.isBlank()) MessageBody(BodyState.NONE, "", cut = false, files) else MessageBody(BodyState.READY, text.text, text.cut, files)
         }
 
         private fun shown(row: FetchedRow) = MessageRow(
@@ -227,6 +262,9 @@ class MailSync(
         )
     }
 }
+
+/** Bytes sent for one byte of a file, at most: "=41" is one letter. */
+private const val MOST_ENCODED = 4L
 
 /** What the server said, or nothing if any piece of the password is in it, in one of the forms it is sent in. */
 private fun safeWords(status: Status, credentials: Credentials): String {

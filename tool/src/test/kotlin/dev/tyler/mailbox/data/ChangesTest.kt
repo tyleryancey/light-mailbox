@@ -2,6 +2,7 @@ package dev.tyler.mailbox.data
 
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.imap.Targets
+import dev.tyler.mailbox.engine.mime.Attached
 import dev.tyler.mailbox.engine.mime.TEXT_READER
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
@@ -90,16 +91,18 @@ class ChangesTest {
         assertEquals(Problem.PASSWORD_REFUSED, box.afterFailure(Problem.PASSWORD_REFUSED, null, emptyList(), wasCheck = false).account.problem, "a password always")
     }
 
+    private fun files(count: Int) = List(count) { Attached("${it + 2}", "a.txt", "text/plain", "7bit", 5) }
+
     // A check
 
     @Test
     fun aCheckKeepsWhatIsKnownOfATextItDidNotFetch() {
         val known = Mailbox(account(75, Problem.NO_ANSWER), listOf(message(9, body = BodyState.NONE, cut = true, attachments = 3)), emptyList())
-        val bodies = mapOf(10L to MessageBody(BodyState.READY, "ten", true, 1), 11L to MessageBody(BodyState.NONE, "", false, 0))
+        val bodies = mapOf(10L to MessageBody(BodyState.READY, "ten", true, files(1)), 11L to MessageBody(BodyState.NONE, "", false, files(0)))
         val write = known.afterCheck(listing(listOf(12L, 11L, 10L, 9L), bodies = bodies, signedIn = signedIn("Look at this", archive = "Old")), now)
         val rows = write.mailbox.messages.associateBy { it.uid }
         assertEquals(Triple(BodyState.NONE, true, 3), rows.getValue(9).run { Triple(body, cut, attachments) }, "carried over")
-        assertEquals(Triple(BodyState.READY, true, 1), rows.getValue(10).run { Triple(body, cut, attachments) }, "as fetched")
+        assertEquals(Triple(BodyState.READY, true, files(1)), rows.getValue(10).run { Triple(body, cut, files) }, "as fetched")
         assertEquals(BodyState.UNREADABLE, rows.getValue(12).body, "did not come, so it is asked for again")
         assertEquals(mapOf(10L to "ten"), write.texts, "only what can be read is a text")
         assertEquals(account().copy(archive = "Old", lastCheckedAt = now, words = "Look at this"), write.mailbox.account, "depth, time, reason, notice and target")
@@ -108,15 +111,17 @@ class ChangesTest {
     /** A text read by an older version is asked for again, but what comes must be better than what is here. */
     @Test
     fun aTextReadAgainReplacesTheOldOne() {
-        val known = Mailbox(account(), listOf(message(9), message(8), message(7, body = BodyState.UNREADABLE)).map { it.copy(reader = 0) }, emptyList())
+        val known = Mailbox(account(), listOf(message(9, attachments = 2), message(8, attachments = 1), message(7, body = BodyState.UNREADABLE)).map { it.copy(reader = 0) }, emptyList())
         assertEquals(emptySet(), known.haveText, "all are asked for again")
-        val bodies = mapOf(9L to MessageBody(BodyState.READY, "nine", false, 2), 8L to MessageBody(BodyState.UNREADABLE, "", false, 0), 7L to MessageBody(BodyState.UNREADABLE, "", false, 0))
+        val bodies = mapOf(9L to MessageBody(BodyState.READY, "nine", false, files(2)), 8L to MessageBody(BodyState.UNREADABLE, "", false, files(0)), 7L to MessageBody(BodyState.UNREADABLE, "", false, files(1)))
         val after = known.afterCheck(listing(listOf(9L, 8L, 7L, 6L), bodies = bodies), now)
         assertEquals(listOf(BodyState.READY, BodyState.READY, BodyState.UNREADABLE, BodyState.UNREADABLE), after.mailbox.messages.map { it.body }, "the old text of 8 stays")
         assertEquals(mapOf(9L to "nine"), after.texts, "the new one")
+        assertEquals(listOf(0 to 2, 1 to 0, 0 to 0, 0 to 0), after.mailbox.messages.map { it.attachments to it.files.size }, "files take the place of their count")
         assertEquals(setOf(9L), after.mailbox.haveText, "and 8 is asked for once more")
-        val nothing = known.afterCheck(listing(listOf(9L), bodies = mapOf(9L to MessageBody(BodyState.NONE, "", false, 0))), now).mailbox
+        val nothing = known.afterCheck(listing(listOf(9L), bodies = mapOf(9L to MessageBody(BodyState.NONE, "", false, files(1)))), now).mailbox
         assertEquals(BodyState.READY to setOf(9L), nothing.messages.single().body to nothing.haveText, "an answer without words hides nothing, and is not asked for at every check")
+        assertEquals(files(1), nothing.messages.single().files, "but its files are listed")
     }
 
     @Test

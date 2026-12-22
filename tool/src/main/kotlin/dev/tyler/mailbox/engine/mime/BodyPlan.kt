@@ -22,13 +22,13 @@ class BodyChoice(
  * [choice] is null when the message has nothing that can be shown as text. [instead] is the page beside a chosen plain
  * text, for when that turns out to be little but links.
  */
-class BodyPlan(val choice: BodyChoice?, val attachments: Int, val instead: BodyChoice? = null)
+class BodyPlan(val choice: BodyChoice?, val instead: BodyChoice?, val files: List<Attached>)
 
 /** Decides from the structure alone, before any content is fetched. */
 fun planBody(root: Part): BodyPlan {
     val leaf = pick(root)
     val page = leaf?.takeIf { it.subtype == "plain" }?.let { pageBeside(root, it) }
-    return BodyPlan(leaf?.let(::choice), countAttachments(root, leaf), page?.let(::choice))
+    return BodyPlan(leaf?.let(::choice), page?.let(::choice), files(root, leaf))
 }
 
 private fun choice(part: Part.Leaf): BodyChoice {
@@ -79,18 +79,25 @@ private fun pickAlternative(found: List<Part.Leaf>): Part.Leaf? {
 }
 
 /**
- * Parts that are attached or have a file name, without [shown]. What is inside a forwarded message is not counted, nor
- * are the pictures of a page: those come [withPage], in one "related" group. That a part calls itself "inline" says
- * nothing, since phones send real photos so.
+ * Parts that are attached or have a file name, without [shown]. What is inside a forwarded message is not looked at.
+ * The pictures of a page come [withPage], in one "related" group; the smallest are logos and spacers. That a part
+ * calls itself "inline" says nothing, since phones send real photos so.
  */
-private fun countAttachments(part: Part, shown: Part?, withPage: Boolean = false): Int = when {
-    part === shown -> 0
-    part.disposition == "attachment" -> 1
-    withPage && part.type == "image" -> 0
-    part.hasFileName -> 1
-    part is Part.Multi -> part.children.sumOf { countAttachments(it, shown, withPage = part.subtype == "related") }
-    else -> 0
+private fun files(part: Part, shown: Part?, withPage: Boolean = false): List<Attached> = when {
+    part === shown -> emptyList()
+    part.disposition == "attachment" -> listOf(attached(part))
+    withPage && part.type == "image" -> listOf(attached(part, inPage = true)).filter { it.bytes >= LOGO_BYTES }
+    part.hasFileName -> listOf(attached(part))
+    part is Part.Multi -> part.children.flatMap { files(it, shown, withPage = part.subtype == "related") }
+    else -> emptyList()
 }
 
+private fun attached(part: Part, inPage: Boolean = false): Attached {
+    val leaf = part as? Part.Leaf
+    val size = leaf?.size ?: (part as? Part.Message)?.size ?: 0
+    return Attached(part.section, part.fileName.orEmpty(), "${part.type}/${part.subtype}", leaf?.encoding.orEmpty(), size, leaf?.parameters?.get("charset"), inPage)
+}
+
+private const val LOGO_BYTES = 10_000
 private const val STUB_BYTES = 200
 private const val STUB_FACTOR = 10

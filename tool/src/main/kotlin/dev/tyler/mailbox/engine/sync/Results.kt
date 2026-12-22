@@ -3,6 +3,7 @@ package dev.tyler.mailbox.engine.sync
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.imap.Credentials
 import dev.tyler.mailbox.engine.imap.Targets
+import dev.tyler.mailbox.engine.mime.Attached
 import java.time.Instant
 
 /** What is stored about one account when a session starts. */
@@ -40,7 +41,7 @@ class MessageRow(
 /** NONE: the message has nothing to show as text. UNREADABLE: it did not come, or could not be read. */
 enum class BodyState { READY, NONE, UNREADABLE }
 
-class MessageBody(val state: BodyState, val text: String, val cut: Boolean, val attachments: Int)
+class MessageBody(val state: BodyState, val text: String, val cut: Boolean, val files: List<Attached>)
 
 /** A queued change that need not be sent again. [refusal] is null if it was made, or what the server said, maybe nothing. */
 class Settled(val op: PendingOp, val refusal: String?)
@@ -63,6 +64,9 @@ class Listing(
 )
 
 class Flushed(val signedIn: SignedIn, val uidValidity: Long, val reset: Boolean, val settled: List<Settled>)
+
+/** GONE: the message is no longer there. TOO_LARGE: it went on past [dev.tyler.mailbox.engine.Limits.FILE_BYTES]. */
+enum class Fetched { WHOLE, GONE, TOO_LARGE }
 
 /** All there is to store, or why there is nothing. A failure still says which changes the server had taken. */
 sealed interface Outcome<out T> {

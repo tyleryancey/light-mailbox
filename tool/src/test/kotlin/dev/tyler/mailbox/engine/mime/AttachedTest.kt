@@ -1,0 +1,65 @@
+package dev.tyler.mailbox.engine.mime
+
+import dev.tyler.mailbox.engine.imap.Data
+import dev.tyler.mailbox.engine.imap.Untagged
+import dev.tyler.mailbox.engine.imap.untagged
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+
+class AttachedTest {
+
+    private fun files(structure: String): List<Attached> {
+        val row = assertIs<Untagged.Fetch>(Data("* 1 FETCH (BODYSTRUCTURE $structure)", emptyList()).untagged()).row
+        return planBody(assertNotNull(row.structure, structure)).files
+    }
+
+    private val text = "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 900 9)"
+    private fun file(type: String, size: Int = 90_000, type2: String = "NIL", name: String = "NIL", encoding: String = "BASE64", id: String = "NIL") =
+        "(${type.split('/').joinToString(" ") { "\"$it\"" }} $type2 $id NIL \"$encoding\" $size NIL $name NIL)"
+    private fun attached(parameters: String) = "(\"ATTACHMENT\" ($parameters))"
+    private fun named(parameters: String): String = files("($text${file("APPLICATION/PDF", name = attached(parameters))} \"MIXED\")").single().name
+
+    @Test
+    fun whatIsKnownOfAFile() {
+        val found = files("($text${file("IMAGE/JPEG", 1_368_420, name = attached("\"FILENAME\" \"boat.jpg\""))}(\"TEXT\" \"CSV\" (\"CHARSET\" \"utf-8\" \"NAME\" \"a.csv\") NIL NIL \"QUOTED-PRINTABLE\" 500 9 NIL (\"ATTACHMENT\" NIL)) \"MIXED\")")
+        assertEquals(listOf("2", "boat.jpg", "image/jpeg", "base64"), found[0].run { listOf(section, name, type, encoding) }, "a photo")
+        assertEquals(1_000_000, found[0].bytes, "its size once decoded: 57 bytes to a line of 78")
+        assertEquals(listOf("3", "a.csv", "text/csv", "utf-8", 500L), found[1].run { listOf(section, name, type, charset, bytes) }, "a table")
+    }
+
+    @Test
+    fun namesInEveryForm() {
+        assertEquals("a b.pdf", named("\"FILENAME\" \"a b.pdf\""), "plain")
+        assertEquals("Caf\u00e9.pdf", named("\"FILENAME\" \"=?utf-8?Q?Caf=C3=A9.pdf?=\""), "an encoded word, which is not allowed and common")
+        assertEquals("\u20ac rates.pdf", named("\"FILENAME*\" \"UTF-8''%E2%82%AC%20rates.pdf\""), "RFC 2231")
+        assertEquals("\u20ac.pdf", named("\"FILENAME\" \"E.pdf\" \"FILENAME*\" \"UTF-8''%E2%82%AC.pdf\""), "which is preferred")
+        assertEquals("a long name.pdf", named("\"FILENAME*0\" \"a long \" \"FILENAME*1\" \"name.pdf\""), "in pieces")
+        assertEquals("\u20ac 100%.pdf", named("\"FILENAME*1\" \" 100%.pdf\" \"FILENAME*0*\" \"UTF-8''%E2%82%AC\""), "in pieces of both kinds, in any order")
+        assertEquals("caf\u00e9", named("\"FILENAME*\" \"iso-8859-1'en'caf%E9\""), "another character set")
+        assertEquals("100%zz", named("\"FILENAME*\" \"''100%zz\""), "a sign that starts no number")
+        assertEquals("exe.jpg", named("\"FILENAME*\" \"UTF-8''%E2%80%AEexe%0D%0A.jpg\"").replace(" ", ""), "nothing that turns text around, and one line")
+        assertEquals("", named("\"FILENAME*5\" \"lost\""), "a piece of nothing is still a file")
+        val long = named("\"FILENAME\" \"${"x".repeat(300)}.pdf\"")
+        assertEquals(100 to true, long.length to long.endsWith(".pdf"), "a very long one keeps its end")
+    }
+
+    @Test
+    fun whichPartsAreFiles() {
+        fun sections(structure: String) = files(structure).joinToString(" ") { it.section + if (it.inPage) "p" else "" }
+        val page = "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 9000 90)"
+        assertEquals("2p 4", sections("($page${file("IMAGE/PNG", 60_000, id = "\"<a>\"")}${file("IMAGE/PNG", 4_000, id = "\"<b>\"")}${file("IMAGE/PNG", name = attached("\"FILENAME\" \"c.png\""))} \"RELATED\")"), "a picture of the page, unless it is only a logo")
+        assertEquals("2 3", sections("($text${file("IMAGE/JPEG", type2 = "(\"NAME\" \"a.jpg\")")}(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 5 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) $text 3 NIL ${attached("\"FILENAME\" \"old.eml\"")} NIL) \"MIXED\")"), "a photo from a phone, and a message sent on")
+        assertEquals("", sections(text), "none")
+    }
+
+    @Test
+    fun whatKindOfFileItIs() {
+        fun kind(type: String, name: String = "") = Attached("1", name, type, "base64", 9).kind
+        assertEquals(listOf(FileKind.PICTURE, FileKind.SOUND, FileKind.VIDEO, FileKind.PDF), listOf("image/heic", "audio/mp4", "video/quicktime", "application/pdf").map { kind(it) }, "by type")
+        assertEquals(listOf(FileKind.TEXT, FileKind.TEXT, FileKind.TEXT), listOf("text/plain", "text/csv", "text/calendar").map { kind(it) }, "text")
+        assertEquals(listOf(FileKind.PICTURE, FileKind.SOUND, FileKind.TEXT, FileKind.PDF, FileKind.OTHER), listOf("a.JPG", "a.m4a", "a.ics", "a.pdf", "a.docx").map { kind("application/octet-stream", it) }, "by name, when the type says nothing")
+        assertEquals(listOf(FileKind.OTHER, FileKind.OTHER, FileKind.OTHER), listOf(kind("image/svg+xml", "a.svg"), kind("text/html", "a.html"), kind("application/zip", "a.jpg")), "what is not read here, whatever it is called")
+    }
+}

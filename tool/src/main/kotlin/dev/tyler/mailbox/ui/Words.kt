@@ -2,13 +2,17 @@ package dev.tyler.mailbox.ui
 
 import dev.tyler.mailbox.data.AddResult
 import dev.tyler.mailbox.data.Checking
+import dev.tyler.mailbox.data.Fetching
 import dev.tyler.mailbox.data.Loading
 import dev.tyler.mailbox.data.Mailbox
 import dev.tyler.mailbox.data.Problem
 import dev.tyler.mailbox.data.canLoadMore
 import dev.tyler.mailbox.data.isRefused
 import dev.tyler.mailbox.data.nextCheckAt
+import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.Provider
+import dev.tyler.mailbox.engine.mime.Attached
+import dev.tyler.mailbox.engine.mime.FileKind
 import dev.tyler.mailbox.engine.mime.shownTime
 import dev.tyler.mailbox.engine.sync.BodyState
 import dev.tyler.mailbox.engine.sync.Change
@@ -167,6 +171,7 @@ data class MessageState(
     val canTrash: Boolean,
     val hasText: Boolean,
     val notes: List<String>,
+    val files: List<FileRow>,
     /** The next older message in the list. */
     val next: Long?,
 )
@@ -193,15 +198,56 @@ fun messageState(box: Mailbox, uid: Long, zone: ZoneId, now: Instant): MessageSt
         hasText = message.body == BodyState.READY,
         notes = listOfNotNull(
             if (message.body != BodyState.READY) "This message can’t be shown as text." else if (message.cut) "This message continues on a computer." else null,
-            when (message.attachments) {
+            when (if (message.files.isEmpty()) message.attachments else 0) {
                 0 -> null
                 1 -> "1 attachment, not shown here."
                 else -> "${message.attachments} attachments, not shown here."
             },
         ),
+        files = message.files.map(::fileRow),
         next = rows.getOrNull(at + 1)?.uid,
     )
 }
+
+// Files
+
+/** [canOpen]: a tap fetches it. */
+data class FileRow(val file: Attached, val name: String, val detail: String, val canOpen: Boolean)
+
+fun fileRow(file: Attached): FileRow {
+    val kind = when (file.kind) {
+        FileKind.PICTURE -> "Picture"
+        FileKind.SOUND -> "Sound"
+        FileKind.TEXT -> "Text"
+        FileKind.PDF -> "PDF"
+        FileKind.VIDEO -> "Video"
+        FileKind.OTHER -> "File"
+    }
+    val canOpen = file.kind in OPENED && file.bytes <= Limits.FILE_BYTES
+    val about = listOfNotNull(kind.takeIf { file.name.isNotEmpty() }, shownSize(file.bytes)).joinToString(", ")
+    return FileRow(file, file.name.ifEmpty { kind }, listOf(about, if (canOpen) "" else AT_A_COMPUTER).filter { it.isNotEmpty() }.joinToString(". "), canOpen)
+}
+
+/** Null when nobody said. Rounded, since it is worked out from another number. */
+fun shownSize(bytes: Long): String? = when {
+    bytes <= 0 -> null
+    bytes < 999_500 -> "${maxOf(1, (bytes + 500) / 1_000)} KB"
+    bytes < 9_950_000 -> "${(bytes + 50_000) / 1_000_000}.${(bytes + 50_000) / 100_000 % 10} MB".replace(".0 ", " ")
+    else -> "${(bytes + 500_000) / 1_000_000} MB"
+}
+
+/** Null when it is here. */
+fun sentence(result: Fetching): String? = when (result) {
+    is Fetching.Here -> null
+    Fetching.Gone -> "This message isn’t in the inbox any more."
+    Fetching.TooLarge -> "This file is larger than 10 MB. $AT_A_COMPUTER"
+    Fetching.NotStored -> "The phone couldn’t keep the file. It may be full."
+    is Fetching.Failed -> sentence(result.problem, result.words)
+}
+
+/** The kinds this tool can show. The others are named and left to a computer. */
+private val OPENED = setOf(FileKind.TEXT)
+private const val AT_A_COMPUTER = "Open this at a computer."
 
 // Adding an account
 

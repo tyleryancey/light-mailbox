@@ -25,6 +25,13 @@ object Limits {
     const val NESTING = 32
     const val BODY_PARTS = 100
 
+    /** One attached file, decoded, and what is asked for of it at a time. */
+    const val FILE_BYTES = 10 * 1024 * 1024
+    const val PIECE_BYTES = 128 * 1024
+
+    /** Fetching one file, from dialing to the end. */
+    const val FILE_SESSION_MS = 10 * 60 * 1_000L
+
     const val CONNECT_TIMEOUT_MS = 10_000
     const val READ_TIMEOUT_MS = 15_000
 

@@ -25,7 +25,7 @@ class BodyPlanTest {
     private val pdf = "(\"APPLICATION\" \"PDF\" (\"NAME\" \"a.pdf\") NIL NIL \"BASE64\" 90000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"a.pdf\")) NIL)"
     private val attached = " NIL (\"ATTACHMENT\" (\"FILENAME\" \"a.txt\")) NIL"
 
-    private fun chosen(structure: String): String = plan(structure).let { "${it.choice?.section} ${if (it.choice?.isHtml == true) "html" else "plain"} +${it.attachments}" }
+    private fun chosen(structure: String): String = plan(structure).let { "${it.choice?.section} ${if (it.choice?.isHtml == true) "html" else "plain"} +${it.files.size}" }
 
     @Test
     fun alternativesPreferPlain() {

@@ -40,11 +40,11 @@ class RoomStore(private val database: MailDatabase) : MailStore {
         rows.account.head.run {
             Account(rows.account.id, provider, address, loginName, archive, trash, canArchive, canTrash, uidValidity, depth, isEnd, lastCheckedAt, problem, words, changeRefused)
         },
-        rows.messages.sortedByDescending { it.uid }.map { it.run { Message(uid, sender, address, subject, receivedAt, seen, flagged, readable, body, cut, attachments, reader) } },
+        rows.messages.sortedByDescending { it.uid }.map { it.run { Message(uid, sender, address, subject, receivedAt, seen, flagged, readable, body, cut, attachments, reader, storedFiles(files)) } },
         rows.queue.sortedBy { it.id }.map { PendingOp(it.uid, it.uidValidity, it.change, it.createdAt, it.dueAt) },
     )
 
     private fun Account.head() = AccountHead(provider, address, loginName, archive, trash, canArchive, canTrash, uidValidity, depth, isEnd, lastCheckedAt, problem, words, changeRefused)
 
-    private fun Message.head(accountId: Long) = MessageHead(accountId, uid, sender, address, subject, receivedAt, seen, flagged, readable, body, cut, attachments, reader)
+    private fun Message.head(accountId: Long) = MessageHead(accountId, uid, sender, address, subject, receivedAt, seen, flagged, readable, body, cut, attachments, reader, files.stored())
 }
