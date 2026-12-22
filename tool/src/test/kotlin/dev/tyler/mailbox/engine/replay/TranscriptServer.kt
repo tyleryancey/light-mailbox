@@ -38,7 +38,7 @@ class TranscriptServer(private val recording: Transcript) {
 
     private fun answer(tag: String, command: String) {
         received.add(command)
-        assertTrue(ScriptedServer.ALLOWED.any { it.matches(command) }, "not a command this tool may send")
+        assertTrue(ScriptedServer.allowed(command), "not a command this tool may send")
         val reply = recorded(command) ?: stretch(command) ?: error("nothing recorded is like: ${command.replace(Regex("\\d+"), "n")}")
         // A count names the command it answers.
         String(reply, Charsets.ISO_8859_1).replace(Regex("""\(TAG "[^"]*"\)"""), "(TAG \"$tag\")").toByteArray(Charsets.ISO_8859_1).forEach(toClient::add)
@@ -86,6 +86,7 @@ class TranscriptServer(private val recording: Transcript) {
                 recording.exchanges.find { "BODY.PEEK[TEXT]" in it.command && it.command.split(' ')[2] in uids }
                     ?.let { String(untagged(it), Charsets.ISO_8859_1).replace("BODY[TEXT]", "BODY$section").toByteArray(Charsets.ISO_8859_1) } ?: ByteArray(0)
             }
+            command.endsWith(" -FLAGS.SILENT (\\Deleted)") -> { stretched.add("taking a mark off before a copy: not recorded"); ByteArray(0) }
             else -> null
         }
     }

@@ -79,6 +79,7 @@ class RulesTest {
         assertFalse(canUndo(held, 7, at("09:00:08")), "no longer")
         assertEquals(held, undo(held, 7, at("09:00:08")), "too late: it may already be on its way")
         assertEquals(held, dueOps(held, at("08:00")), "a clock set back does not hold it for an hour")
+        assertTrue(canUndo(held, 7, at("08:59:59")), "a small correction does not end the offer")
     }
 
     @Test

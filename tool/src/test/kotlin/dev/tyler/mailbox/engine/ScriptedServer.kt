@@ -9,8 +9,8 @@ import kotlin.test.assertTrue
 
 /**
  * The server's side of a session, in memory. It answers each expected command in turn and fails the test on
- * any other. Whatever the test, every command must also be one of the few forms in [ALLOWED], each of which
- * has an answer that cannot grow with the mailbox.
+ * any other. Whatever the test, every command must also be one of the few [allowed], which name at most 25
+ * messages. ("FETCH n:*" is one: that n is close to the end is for the tests of the range to show.)
  *
  * In a reply, TAG first or in quotes stands for the command's tag, and "TAG OK done" is added when the reply has no line that
  * starts with it. A line DROP ends the connection there.
@@ -73,7 +73,7 @@ class ScriptedServer(vararg greeting: String) {
             val tag = text.substringBefore(' ')
             val command = text.substringAfter(' ')
             received.add(command)
-            assertTrue(ALLOWED.any { it.matches(command) }, "not a command this tool may send: $command")
+            assertTrue(allowed(command), "not a command this tool may send: $command")
             val step = steps.removeFirstOrNull()
             assertEquals(step?.command, command, "the next command")
             say(step!!.reply, tag)
@@ -82,7 +82,10 @@ class ScriptedServer(vararg greeting: String) {
 
     companion object {
         private const val SET = """\d+(?:,\d+){0,24}"""
-        val ALLOWED = listOf(
+        fun allowed(command: String): Boolean = FORMS.any { it.matches(command) } &&
+            (Regex("""FETCH (\d+):(\d+) .*""").matchEntire(command)?.destructured?.let { (from, to) -> to.toLong() - from.toLong() < 25 } ?: true)
+
+        private val FORMS = listOf(
             """CAPABILITY""", """LOGOUT""", """AUTHENTICATE PLAIN [A-Za-z0-9+/=]+""", """LOGIN "[^"]+" "[^"]+"""", """LIST "" "\*"""",
             """(?:SELECT|EXAMINE) INBOX""",
             """FETCH \d+:(?:\*|\d+) \(UID FLAGS INTERNALDATE RFC822\.SIZE ENVELOPE\)""",

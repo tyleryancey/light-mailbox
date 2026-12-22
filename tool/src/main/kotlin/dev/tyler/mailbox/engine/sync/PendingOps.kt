@@ -38,5 +38,6 @@ fun releaseHeld(queue: List<PendingOp>, now: Instant): List<PendingOp> = queue.m
 
 private fun isHeld(op: PendingOp, uid: Long, now: Instant): Boolean = op.uid == uid && op.change.isMove && !isDue(op, now)
 
-/** One made in the future means the clock was set back. It is not held for however long that was. */
-private fun isDue(op: PendingOp, now: Instant): Boolean = now >= op.dueAt || now < op.createdAt
+/** One made well in the future means the clock was set back. It is not held for however long that was. */
+private fun isDue(op: PendingOp, now: Instant): Boolean =
+    !op.change.isMove || now >= op.dueAt || now < op.createdAt.minusMillis(Limits.HOLD_MS)

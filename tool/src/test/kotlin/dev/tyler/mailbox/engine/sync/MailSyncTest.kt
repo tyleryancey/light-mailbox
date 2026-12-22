@@ -161,7 +161,7 @@ class MailSyncTest {
 
     @Test
     fun aRefusedChangeIsDroppedAndTheRestGoOn() {
-        val server = icloud().opens(3, with = "SELECT").on("UID COPY 10 \"Archive\"", "TAG NO [OVERQUOTA] The mailbox is full").on("UID STORE 11 +FLAGS.SILENT (\\Seen)").leaves()
+        val server = icloud().opens(3, with = "SELECT").on("UID STORE 10 -FLAGS.SILENT (\\Deleted)").on("UID COPY 10 \"Archive\"", "TAG NO [OVERQUOTA] The mailbox is full").on("UID STORE 11 +FLAGS.SILENT (\\Seen)").leaves()
         val targets = Targets("Archive", "Deleted Messages")
         val got = done(sync(server).flush(account(Provider.ICLOUD, queue = listOf(op(Change.ARCHIVE, 10), op(Change.MARK_READ, 11)), targets = targets), deadline()))
         assertEquals(listOf("The mailbox is full", null), got.settled.map { it.refusal }, "said once")
@@ -172,7 +172,7 @@ class MailSyncTest {
     fun bothMovesWithoutMove() {
         val server = icloud().opens(3, with = "SELECT")
         for ((uid, target) in listOf(10 to "Archive", 11 to "Deleted Messages")) {
-            server.on("UID COPY $uid \"$target\"", "TAG OK [COPYUID 1 $uid 3] done").on("UID STORE $uid +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE $uid", "* 1 EXPUNGE")
+            server.on("UID STORE $uid -FLAGS.SILENT (\\Deleted)").on("UID COPY $uid \"$target\"", "TAG OK [COPYUID 1 $uid 3] done").on("UID STORE $uid +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE $uid", "* 1 EXPUNGE")
         }
         server.leaves()
         done(sync(server).flush(account(Provider.ICLOUD, queue = listOf(op(Change.ARCHIVE, 10), op(Change.TRASH, 11)), targets = Targets("Archive", "Deleted Messages")), deadline()))
@@ -183,18 +183,18 @@ class MailSyncTest {
     @Test
     fun aLineLostAfterTheCopyMeansASecondCopyNextTime() {
         val state = account(Provider.ICLOUD, queue = listOf(op(Change.MARK_READ, 9), op(Change.ARCHIVE, 10)), targets = Targets("Archive", "Deleted Messages"))
-        val lost = icloud().opens(3, with = "SELECT").on("UID STORE 9 +FLAGS.SILENT (\\Seen)").on("UID COPY 10 \"Archive\"", "TAG OK [COPYUID 1 10 3] done").on("UID STORE 10 +FLAGS.SILENT (\\Deleted)", "DROP")
+        val lost = icloud().opens(3, with = "SELECT").on("UID STORE 9 +FLAGS.SILENT (\\Seen)").on("UID STORE 10 -FLAGS.SILENT (\\Deleted)").on("UID COPY 10 \"Archive\"", "TAG OK [COPYUID 1 10 3] done").on("UID STORE 10 +FLAGS.SILENT (\\Deleted)", "DROP")
         val failure = failed(sync(lost).flush(state, deadline()))
         assertEquals(Trouble.NoAnswer, failure.trouble, "the line dropped")
         assertEquals(listOf(9L), failure.settled.map { it.op.uid }, "the one that is certain need not be sent again")
-        val again = icloud().opens(3, with = "SELECT").on("UID COPY 10 \"Archive\"", "TAG OK [COPYUID 1 10 4] done").on("UID STORE 10 +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE 10", "* 1 EXPUNGE").leaves()
+        val again = icloud().opens(3, with = "SELECT").on("UID STORE 10 -FLAGS.SILENT (\\Deleted)").on("UID COPY 10 \"Archive\"", "TAG OK [COPYUID 1 10 4] done").on("UID STORE 10 +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE 10", "* 1 EXPUNGE").leaves()
         assertEquals(1, done(sync(again).flush(account(Provider.ICLOUD, queue = listOf(op(Change.ARCHIVE, 10)), targets = Targets("Archive", "Deleted Messages")), deadline())).settled.size, "copied again and finished")
         again.finish()
     }
 
     @Test
     fun aRepeatedChangeSucceedsAndDoesNothing() {
-        val server = icloud().opens(3, with = "SELECT").on("UID COPY 10 \"Archive\"", "TAG OK nothing to copy").on("UID STORE 11 +FLAGS.SILENT (\\Seen)").leaves()
+        val server = icloud().opens(3, with = "SELECT").on("UID STORE 10 -FLAGS.SILENT (\\Deleted)").on("UID COPY 10 \"Archive\"", "TAG OK nothing to copy").on("UID STORE 11 +FLAGS.SILENT (\\Seen)").leaves()
         val got = done(sync(server).flush(account(Provider.ICLOUD, queue = listOf(op(Change.ARCHIVE, 10), op(Change.MARK_READ, 11)), targets = Targets("Archive", "Deleted Messages")), deadline()))
         assertTrue(got.settled.all { it.refusal == null }, "both count as done")
     }
@@ -317,5 +317,110 @@ class MailSyncTest {
     fun lineAfterLineForEverEndsUnread() {
         val server = gmail().on("EXAMINE INBOX", *Array(60_000) { "* 1 EXISTS" })
         assertEquals(Trouble.Unreadable, failed(sync(server).check(account(), deadline())).trouble, "given up on")
+    }
+
+    // Found in review
+
+    /** UNDO at six seconds was allowed. The session had begun before it, with the queue as it was then. */
+    @Test
+    fun aMoveNotYetDueWhenTheSessionBeganIsNeverSentInIt() {
+        var time = now
+        val moving = object : Clock() {
+            override fun instant() = time
+            override fun getZone() = ZoneOffset.UTC
+            override fun withZone(zone: java.time.ZoneId) = this
+        }
+        val queue = listOf(PendingOp(12, 5, Change.TRASH, now.minusSeconds(1), now.plusSeconds(7)), op(Change.FLAG, 11))
+        val server = gmail().opens(3, with = "SELECT").on("UID STORE 11 +FLAGS.SILENT (\\Flagged)").leaves()
+        val sync = MailSync({ _, _ -> time = now.plusSeconds(20); server.connection() }, moving)
+        assertEquals(listOf(11L), done(sync.flush(account(queue = queue), deadline())).settled.map { it.op.uid }, "the flag alone")
+        server.finish()
+    }
+
+    @Test
+    fun aListOfMailboxesThatDoesNotComeChangesNothingKnown() {
+        val queue = listOf(op(Change.ARCHIVE, 10), op(Change.TRASH, 11))
+        val server = gmail().on("LIST \"\" \"*\"", "TAG NO [UNAVAILABLE] later").opens(3, with = "SELECT").on("UID MOVE 10 \"All\"").leaves()
+        val got = done(sync(server).flush(account(queue = queue, targets = Targets("All", null)), deadline()))
+        assertEquals(listOf(10L), got.settled.map { it.op.uid }, "the one with a target goes, the other waits")
+        assertEquals(Targets("All", null) to true, got.signedIn.targets to got.signedIn.canArchive, "what was known still is")
+    }
+
+    @Test
+    fun aRenamedTargetIsLookedForAgain() {
+        val list = "LIST \"\" \"*\""
+        val renamed = gmail().opens(3, with = "SELECT").on("UID MOVE 10 \"[Gmail]/Trash\"", "TAG NO [TRYCREATE] no such mailbox")
+            .on(list, "* LIST (\\All) \"/\" \"[Gmail]/All Mail\"", "* LIST (\\Trash) \"/\" \"[Gmail]/Bin\"").on("UID MOVE 10 \"[Gmail]/Bin\"").leaves()
+        val got = done(sync(renamed).flush(account(queue = listOf(op(Change.TRASH, 10))), deadline()))
+        assertEquals(listOf(null) to "[Gmail]/Bin", got.settled.map { it.refusal } to got.signedIn.targets.trash, "found and used")
+        val gone = gmail().opens(3, with = "SELECT").on("UID MOVE 10 \"[Gmail]/Trash\"", "TAG NO [TRYCREATE] no such mailbox").on(list, "* LIST (\\All) \"/\" \"[Gmail]/All Mail\"").leaves()
+        val without = done(sync(gone).flush(account(queue = listOf(op(Change.TRASH, 10))), deadline()))
+        assertEquals(listOf("no such mailbox") to false, without.settled.map { it.refusal } to without.signedIn.canTrash, "said once, and no longer offered")
+    }
+
+    @Test
+    fun rowsThatCameAreListedThoughTheServerSaysNo() {
+        val server = gmail().opens(3).on("FETCH 1:* $rowItems", row(1, 10), row(3, 12), "TAG NO [EXPUNGEISSUED] some are gone").leaves()
+        assertEquals(listOf(12L, 10L), done(sync(server).check(account(haveText = setOf(10, 12)), deadline())).rows.map { it.uid }, "two of three")
+        val none = gmail().opens(3).on("FETCH 1:* $rowItems", "TAG NO not now")
+        assertEquals(Trouble.Said("not now"), failed(sync(none).check(account(), deadline())).trouble, "but none at all is a failure")
+    }
+
+    @Test
+    fun newsAboutAnOlderMessageIsNotARowEvenInAShortList() {
+        val server = gmail().opens(240).on("FETCH 216:* $rowItems", "* 100 FETCH (UID 4100 FLAGS (\\Seen))", row(230, 4_230), row(240, 4_240), "TAG NO some are gone").leaves()
+        assertEquals(listOf(4_240L, 4_230L), done(sync(server).check(account(haveText = setOf(4_100, 4_230, 4_240)), deadline())).rows.map { it.uid }, "only messages asked for")
+    }
+
+    @Test
+    fun moreRowsThanAskedForAreNotKept() {
+        val rows = (0..60).map { row(188 + it % 25, 4_000 + it) }.toTypedArray()
+        val server = gmail().opens(240).on("UID SEARCH RETURN (COUNT) UID 4301:4294967295", "* ESEARCH (TAG \"TAG\") UID COUNT 28").on("FETCH 188:212 $rowItems", *rows).leaves()
+        val got = done(sync(server).loadMore(account(listed = (4_325L downTo 4_301L).toList(), haveText = (4_000L..4_100L).toSet()), deadline()))
+        assertEquals(25, got.rows.size, "a server that sends 61 for 25")
+    }
+
+    @Test
+    fun aPieceOfThePasswordIsNotShownEither() {
+        fun refusal(line: String) = failed(sync(ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").on(auth("user@example.com"), line)).check(account(), deadline())).trouble
+        val token = auth("user@example.com").substringAfterLast(' ')
+        for (piece in listOf(token.dropLast(4), token.drop(9), token.takeLast(12), password.drop(3), password.dropLast(5)))
+            assertEquals(Trouble.NoAnswer, refusal("TAG NO line too long near $piece"), piece)
+        assertEquals(Trouble.NoAnswer, refusal("TAG BAD syntax error at 37"), "nor anything said about a command that held it")
+    }
+
+    @Test
+    fun whatIsOfferedFollowsTheServer() {
+        val server = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").signsIn("user@example.com", "UIDPLUS ESEARCH").leaves()
+        val got = done(sync(server).checkSignIn(Provider.GMAIL, Credentials("user@example.com", password), deadline()))
+        assertFalse(got.canArchive || got.canTrash, "Gmail without MOVE")
+        val known = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").signsIn("user@example.com", "UIDPLUS ESEARCH").opens(0).leaves()
+        assertFalse(done(sync(known).check(account(), deadline())).signedIn.canArchive, "even with a target from before")
+    }
+
+    @Test
+    fun theEndIsExact() {
+        for ((exists, end) in listOf(25 to true, 26 to false)) {
+            val first = maxOf(1, exists - 24)
+            val server = gmail().opens(exists).on("FETCH $first:* $rowItems", *(first..exists).map { row(it, it) }.toTypedArray()).leaves()
+            // Listed to 75 before: a check starts again from the newest 25.
+            val got = done(sync(server).check(account(listed = (1L..75L).toList(), haveText = (1L..30L).toSet()), deadline()))
+            assertEquals(25 to end, got.rows.size to got.isEnd, "$exists messages")
+        }
+    }
+
+    @Test
+    fun olderMailWithoutTheShortCount() {
+        val server = ScriptedServer("* OK [CAPABILITY SASL-IR AUTH=PLAIN] hi").signsIn("user@example.com", "MOVE").opens(4)
+            .on("UID SEARCH UID 30:4294967295", "* SEARCH 30 31").on("FETCH 1:2 $rowItems", row(1, 7), row(2, 8)).leaves()
+        assertEquals(listOf(8L, 7L), done(sync(server).loadMore(account(listed = listOf(31, 30), haveText = setOf(7, 8)), deadline())).rows.map { it.uid }, "numbers, counted here")
+        val removed = gmail().opens(2).on("UID SEARCH RETURN (COUNT) UID 30:4294967295", "* ESEARCH (TAG \"TAG\") UID COUNT 0").on("FETCH 1:2 $rowItems", row(1, 7), row(2, 8)).leaves()
+        assertEquals(listOf(8L, 7L), done(sync(removed).loadMore(account(listed = listOf(31, 30), haveText = setOf(7, 8)), deadline())).rows.map { it.uid }, "every listed one was removed elsewhere")
+    }
+
+    @Test
+    fun anAlertInTheGreetingIsPassedOn() {
+        val server = ScriptedServer("* OK [ALERT] Maintenance at noon").on("CAPABILITY", "* CAPABILITY SASL-IR AUTH=PLAIN").signsIn("user@example.com", "MOVE").opens(0).leaves()
+        assertEquals("Maintenance at noon", done(sync(server).check(account(), deadline())).signedIn.alert, "as sent")
     }
 }

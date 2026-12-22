@@ -126,7 +126,7 @@ class TranscriptReplayTest {
             assertTrue(older.rows.all { it.uid < got.rows.minOf { row -> row.uid } }, "$provider: nothing newer")
             assertEquals(got.isEnd, older.rows.isEmpty(), "$provider: older mail exactly when there is some")
             assertFalse(older.reset, "$provider: the same mailbox")
-            report("older", provider, server, "${older.rows.size} rows, end ${older.isEnd}")
+            report("older", provider, server, "${older.rows.size} rows, end ${older.isEnd}, texts not asked for")
         }
     }
 
@@ -144,7 +144,7 @@ class TranscriptReplayTest {
             val state = AccountState(provider, credentials).withTexts(recording)
             val got = assertIs<Outcome.Done<Listing>>(sync(server).check(state, deadline()), "$provider").value
             assertTrue(got.rows.isNotEmpty() && got.rows.all { it.readable }, "$provider: rows")
-            report("look", provider, server, "${got.rows.size} rows")
+            report("look", provider, server, "${got.rows.size} rows, texts not asked for")
         }
     }
 
@@ -163,7 +163,7 @@ class TranscriptReplayTest {
             val got = assertIs<Outcome.Done<*>>(sync(server).flush(AccountState(provider, credentials, uidValidity = validity, queue = queue), deadline()), "$provider").value
             val settled = (got as dev.tyler.mailbox.engine.sync.Flushed).settled
             assertEquals(changes.map { it.second }, settled.filter { it.refusal == null }.map { it.op.change }, "$provider: all made")
-            val sent = server.received.filter { it.startsWith("UID ") }
+            val sent = server.received.filter { it.startsWith("UID ") && !it.endsWith(" -FLAGS.SILENT (\\Deleted)") }
             val recorded = commands.filter { it.startsWith("UID STORE") || it.startsWith("UID MOVE") || it.startsWith("UID COPY") || it.startsWith("UID EXPUNGE") }
             assertEquals(recorded, sent, "$provider: the very commands that worked on the real server")
             report("write", provider, server, "${settled.size} changes")

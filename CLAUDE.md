@@ -15,7 +15,7 @@ Keep this section current at every commit, so a fresh session can resume from it
 - **Done:** M0 to M2. In M3: `imap/Session` signs in, opens INBOX, lists, fetches, moves and flags; `sync/` has the
   rules for when to check, what is older, queued changes, and the four flows that connect; `account/` reads a
   scanned code and cleans what is typed.
-- **Next:** review of M3, then Checkpoint 1. No Android code before the author has seen it.
+- **Next:** merge M3 (reviewed, fixes in), then Checkpoint 1. No Android code before the author has seen it.
 - **Recordings:** `TranscriptReplayTest` needs `MAILBOX_TRANSCRIPTS`, the folder of eight scrubbed recordings of the real
   servers. They are private and not in this repo, so CI skips it. Run it with `--rerun` before any change to
   `imap/` or `sync/` is merged.

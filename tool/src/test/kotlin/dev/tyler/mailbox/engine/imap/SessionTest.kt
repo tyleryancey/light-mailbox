@@ -98,7 +98,7 @@ class SessionTest {
 
     @Test
     fun copiesFlagsAndExpungesThatOneMessageElsewhere() {
-        val server = mailbox("UIDPLUS").on("UID COPY 9 \"Archive\"", "TAG OK [COPYUID 1 9 3] done")
+        val server = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)").on("UID COPY 9 \"Archive\"", "TAG OK [COPYUID 1 9 3] done")
             .on("UID STORE 9 +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE 9", "* 12 EXPUNGE")
         val session = opened(server, Provider.ICLOUD)
         assertNull(session.move(9, "Archive"), "done")
@@ -107,15 +107,15 @@ class SessionTest {
 
     @Test
     fun nothingIsFlaggedUnlessTheCopyIsCertain() {
-        val refused = mailbox("UIDPLUS").on("UID COPY 9 \"Archive\"", "TAG NO full")
+        val refused = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)").on("UID COPY 9 \"Archive\"", "TAG NO full")
         assertEquals("full", opened(refused, Provider.ICLOUD).move(9, "Archive")?.text, "refused")
-        val vague = mailbox("UIDPLUS").on("UID COPY 9 \"Archive\"", "TAG OK done")
+        val vague = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)").on("UID COPY 9 \"Archive\"", "TAG OK done")
         assertNull(opened(vague, Provider.ICLOUD).move(9, "Archive"), "no COPYUID: the message was already gone")
     }
 
     @Test
     fun aMessageThatWillNotGoIsNotLeftMarked() {
-        val server = mailbox("UIDPLUS").on("UID COPY 9 \"Archive\"", "TAG OK [COPYUID 1 9 3] done")
+        val server = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)").on("UID COPY 9 \"Archive\"", "TAG OK [COPYUID 1 9 3] done")
             .on("UID STORE 9 +FLAGS.SILENT (\\Deleted)").on("UID EXPUNGE 9", "TAG NO no").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)")
         assertEquals("no", opened(server, Provider.ICLOUD).move(9, "Archive")?.text, "refused, and the mark is taken off")
         server.connection().close()
@@ -151,5 +151,32 @@ class SessionTest {
     @Test
     fun goodbyeIsNeverAFailure() {
         for (reply in listOf(arrayOf("* BYE bye"), arrayOf("* BYE bye", "DROP"), arrayOf("DROP"), arrayOf("TAG NO stay"))) opened(mailbox("X").on("LOGOUT", *reply), Provider.GMAIL).logout()
+    }
+
+    @Test
+    fun aMarkLeftByALostSessionIsTakenOffBeforeAnythingElse() {
+        val server = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)").on("UID COPY 9 \"Archive\"", "TAG NO [OVERQUOTA] full")
+        assertEquals("full", opened(server, Provider.ICLOUD).move(9, "Archive")?.text, "the message is as it was, and not marked")
+        val refused = mailbox("UIDPLUS").on("UID STORE 9 -FLAGS.SILENT (\\Deleted)", "TAG NO read-only")
+        assertEquals("read-only", opened(refused, Provider.ICLOUD).move(9, "Archive")?.text, "nothing is copied with a mark on it")
+    }
+
+    @Test
+    fun countsAgainWhenAMessageGoesMeanwhile() {
+        val asked = "UID SEARCH RETURN (COUNT) UID 4301:4294967295"
+        val server = mailbox("ESEARCH").on(asked, "* ESEARCH (TAG \"TAG\") UID COUNT 28", "* 240 EXPUNGE").on(asked, "* ESEARCH (TAG \"TAG\") UID COUNT 27")
+        val session = opened(server, Provider.GMAIL)
+        assertEquals(27L to 239L, session.countFrom(4301) to session.exists, "a count and a total of the same moment")
+        val restless = mailbox("ESEARCH")
+        repeat(5) { restless.on(asked, "* ESEARCH (TAG \"TAG\") UID COUNT 28", "* 1 EXPUNGE") }
+        assertFailsWith<MailFailure.Unreadable>("not for ever") { opened(restless, Provider.GMAIL).countFrom(4301) }
+    }
+
+    @Test
+    fun capabilitiesInAnyFormButNotNone() {
+        val coded = ScriptedServer("* OK hello").on("CAPABILITY", "TAG OK [CAPABILITY IMAP4rev1 MOVE] done")
+        assertTrue(session(coded).apply { greet() }.canMove, "in the reply's own code")
+        assertFailsWith<MailFailure.Unreadable>("none at all") { session(ScriptedServer("* OK hello").on("CAPABILITY", "TAG OK done")).greet() }
+        assertFailsWith<MailFailure.Unreadable>("a server that takes no password this way") { session(ScriptedServer("* OK [CAPABILITY LOGINDISABLED] hi")).apply { greet() }.signIn(credentials()) }
     }
 }

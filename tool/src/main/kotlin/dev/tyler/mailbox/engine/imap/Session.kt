@@ -1,5 +1,6 @@
 package dev.tyler.mailbox.engine.imap
 
+import dev.tyler.mailbox.engine.Limits
 import dev.tyler.mailbox.engine.MailFailure
 import dev.tyler.mailbox.engine.Provider
 import dev.tyler.mailbox.engine.mime.decodeText
@@ -36,11 +37,15 @@ class Session(private val wire: Wire, private val provider: Provider) {
     var uidValidity = 0L
         private set
 
+    /** Goes up whenever a message comes or goes. */
+    private var changes = 0
+
     /** Gmail's greeting does not say what the server can do, so there it is asked before signing in. */
     fun greet() {
         val greeting = wire.read() as? Status
         if (greeting?.kind == StatusKind.BYE) throw MailFailure.ServerBye(greeting)
         if (greeting?.kind != StatusKind.OK || greeting.tag != null) throw MailFailure.Unreadable("a greeting")
+        if (greeting.code == ResponseCode.Alert) alert = greeting
         val told = greeting.code as? ResponseCode.Capability
         if (told != null) capabilities = told.names else askCapabilities()
     }
@@ -75,6 +80,7 @@ class Session(private val wire: Wire, private val provider: Provider) {
             val token = Base64.getEncoder().encodeToString("\u0000$name\u0000$password".toByteArray())
             return run("AUTHENTICATE PLAIN $token", shownAs = "AUTHENTICATE PLAIN <credentials>")
         }
+        if ("LOGINDISABLED" in capabilities) throw MailFailure.Unreadable("no way to sign in")
         val quotedName = quoted(name)
         val quotedPassword = quoted(password)
         if (quotedName == null || quotedPassword == null) throw MailFailure.Unreadable("credentials outside ASCII")
@@ -83,7 +89,11 @@ class Session(private val wire: Wire, private val provider: Provider) {
 
     private fun askCapabilities() {
         val reply = needed(run("CAPABILITY"))
-        capabilities = reply.responses.map { it.untagged() }.filterIsInstance<Untagged.Capabilities>().flatMap { it.names }.toSet()
+        val listed = reply.responses.map { it.untagged() }.filterIsInstance<Untagged.Capabilities>().flatMap { it.names }
+        val coded = (reply.responses + reply.status).mapNotNull { (it as? Status)?.code as? ResponseCode.Capability }.flatMap { it.names }
+        capabilities = (listed + coded).toSet()
+        // Taken as "can do nothing", it would drop queued moves.
+        if (capabilities.isEmpty()) throw MailFailure.Unreadable("no capabilities")
     }
 
     private val canMoveInOneStep: Boolean get() = "MOVE" in capabilities
@@ -94,8 +104,11 @@ class Session(private val wire: Wire, private val provider: Provider) {
      */
     val canMove: Boolean get() = canMoveInOneStep || ("UIDPLUS" in capabilities && provider != Provider.GMAIL)
 
-    fun findTargets(): Targets {
-        val listings = run("LIST \"\" \"*\"").responses.map { it.untagged() }.filterIsInstance<Untagged.Mailbox>()
+    /** Null when the server will not say. */
+    fun findTargets(): Targets? {
+        val reply = run("LIST \"\" \"*\"")
+        if (reply is Reply.Refused) return null
+        val listings = reply.responses.map { it.untagged() }.filterIsInstance<Untagged.Mailbox>()
         return findTargets(provider, listings.map { it.listing })
     }
 
@@ -114,9 +127,16 @@ class Session(private val wire: Wire, private val provider: Provider) {
 
     fun rows(block: LongRange): List<FetchedRow> = rows(Commands.rows(block), block)
 
-    /** News about other messages can come along; [asked] tells them apart. */
-    private fun rows(command: String, asked: LongRange): List<FetchedRow> =
-        byUid(needed(run(command))).values.filter { it.seq in asked }.sortedByDescending { it.uid }
+    /**
+     * News about other messages can come along; [asked] tells them apart. A server may say NO because of one message
+     * and still send the others.
+     */
+    private fun rows(command: String, asked: LongRange): List<FetchedRow> {
+        val reply = run(command)
+        val rows = byUid(reply).values.filter { it.seq in asked }.sortedByDescending { it.uid }.take(Limits.LIST_STEP)
+        if (rows.isEmpty()) needed(reply)
+        return rows
+    }
 
     /** Every message in [uids] is in the result. Null means its structure did not come or could not be read. */
     fun structures(uids: List<Long>): Map<Long, Part?> {
@@ -130,8 +150,20 @@ class Session(private val wire: Wire, private val provider: Provider) {
         return uids.mapNotNull { uid -> rows[uid]?.sections?.get(section.uppercase())?.let { uid to it } }.toMap()
     }
 
-    /** How many messages have a UID of [uid] or more. */
+    /**
+     * How many messages have a UID of [uid] or more. Asked again if a message came or went meanwhile, so that the
+     * count and [exists] are of the same moment.
+     */
     fun countFrom(uid: Long): Long {
+        repeat(COUNT_TRIES) {
+            val before = changes
+            val count = countOnce(uid)
+            if (changes == before) return count
+        }
+        throw MailFailure.Unreadable("a mailbox that does not hold still")
+    }
+
+    private fun countOnce(uid: Long): Long {
         if ("ESEARCH" in capabilities) {
             val reply = needed(run(Commands.countFrom(uid)))
             val answers = reply.responses.map { it.untagged() }.filterIsInstance<Untagged.ExtendedSearch>()
@@ -152,6 +184,8 @@ class Session(private val wire: Wire, private val provider: Provider) {
     fun move(uid: Long, target: String): Status? {
         val name = quoted(target) ?: throw MailFailure.Unreadable("a mailbox name outside ASCII")
         if (canMoveInOneStep) return refusal(run("UID MOVE $uid $name"))
+        // A session that was lost half way can have left it marked, and a copy keeps its marks.
+        setFlag(uid, DELETED, on = false)?.let { return it }
         val copy = run("UID COPY $uid $name")
         refusal(copy)?.let { return it }
         if ((copy.responses + copy.status).none { it is Status && it.code == ResponseCode.CopyUid }) return null
@@ -192,8 +226,14 @@ class Session(private val wire: Wire, private val provider: Provider) {
                 continue
             }
             when (val news = response.untagged()) {
-                is Untagged.Exists -> exists = news.count
-                is Untagged.Expunge -> exists = maxOf(0, exists - 1)
+                is Untagged.Exists -> {
+                    if (news.count != exists) changes += 1
+                    exists = news.count
+                }
+                is Untagged.Expunge -> {
+                    changes += 1
+                    exists = maxOf(0, exists - 1)
+                }
                 else -> Unit
             }
         }
@@ -202,6 +242,7 @@ class Session(private val wire: Wire, private val provider: Provider) {
 
     private companion object {
         const val DELETED = "\\Deleted"
+        const val COUNT_TRIES = 5
     }
 }
 

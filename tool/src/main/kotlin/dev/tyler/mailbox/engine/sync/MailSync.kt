@@ -10,8 +10,10 @@ import dev.tyler.mailbox.engine.imap.ResponseCode
 import dev.tyler.mailbox.engine.imap.Session
 import dev.tyler.mailbox.engine.imap.SignIn
 import dev.tyler.mailbox.engine.imap.Status
+import dev.tyler.mailbox.engine.imap.StatusKind
 import dev.tyler.mailbox.engine.imap.Targets
 import dev.tyler.mailbox.engine.imap.Wire
+import dev.tyler.mailbox.engine.imap.quoted
 import dev.tyler.mailbox.engine.imap.words
 import dev.tyler.mailbox.engine.mime.BodyPlan
 import dev.tyler.mailbox.engine.mime.decodeWords
@@ -40,7 +42,7 @@ class MailSync(
     /** Sends what is due, then lists the newest messages and fetches the texts that are missing. */
     fun check(account: AccountState, deadline: Deadline): Outcome<Listing> = session(account, deadline) { work ->
         work.open()
-        val rows = work.session.newestRows().take(Limits.LIST_STEP)
+        val rows = work.session.newestRows()
         work.listing(rows, isEnd = work.session.exists <= Limits.LIST_STEP)
     }
 
@@ -67,7 +69,12 @@ class MailSync(
         }
     }
 
+    /**
+     * What to send is settled before dialing. A move that falls due while the session is being set up could have been
+     * taken back by then, and [account] would not know.
+     */
     private fun <T> session(account: AccountState, deadline: Deadline, block: (Work) -> T): Outcome<T> {
+        val due = dueOps(account.queue, clock.instant())
         val settled = ArrayList<Settled>()
         var connection: Connection? = null
         return try {
@@ -77,7 +84,7 @@ class MailSync(
             when (val signIn = session.signIn(account.credentials)) {
                 is SignIn.Refused -> Outcome.Failed(refusedSignIn(signIn.status, account.credentials), settled)
                 is SignIn.In -> {
-                    val value = block(Work(account, session, signIn.loginName, settled))
+                    val value = block(Work(account, due, session, signIn.loginName, settled))
                     session.logout()
                     Outcome.Done(value)
                 }
@@ -93,8 +100,12 @@ class MailSync(
         }
     }
 
-    private fun refusedSignIn(status: Status, credentials: Credentials): Trouble =
-        if (status.code == ResponseCode.AuthenticationFailed) Trouble.PasswordRefused else said(status, credentials)
+    /** BAD is about the command as it was written, and that one held the password. */
+    private fun refusedSignIn(status: Status, credentials: Credentials): Trouble = when {
+        status.code == ResponseCode.AuthenticationFailed -> Trouble.PasswordRefused
+        status.kind == StatusKind.BAD -> Trouble.NoAnswer
+        else -> said(status, credentials)
+    }
 
     private fun trouble(failure: MailFailure, credentials: Credentials): Trouble = when (failure) {
         is MailFailure.NoConnection -> Trouble.NoConnection
@@ -108,39 +119,63 @@ class MailSync(
     private fun said(status: Status, credentials: Credentials): Trouble = safeWords(status, credentials).let { if (it.isEmpty()) Trouble.NoAnswer else Trouble.Said(it) }
 
     /** One account's session, once signed in. */
-    private inner class Work(private val account: AccountState, val session: Session, private val loginName: String, val settled: MutableList<Settled>) {
+    private inner class Work(private val account: AccountState, private val due: List<PendingOp>, val session: Session, private val loginName: String, val settled: MutableList<Settled>) {
         var isReset = false
             private set
 
-        /** Looked for again only while one is missing. */
-        private val targets: Targets = account.targets.let { known ->
-            if (!session.canMove || (known.archive != null && known.trash != null)) known else session.findTargets()
+        private var targets: Targets = account.targets
+
+        /** Whether [targets] is what the server said in this session. */
+        private var isListed = false
+
+        init {
+            if (session.canMove && (targets.archive == null || targets.trash == null)) lookForTargets()
+        }
+
+        /** When the server will not say, what was known still holds. */
+        private fun lookForTargets() {
+            session.findTargets()?.let {
+                targets = it
+                isListed = true
+            }
         }
 
         fun signedIn() = SignedIn(loginName, targets, session.canMove, session.alert?.let { safeWords(it, account.credentials) }?.ifEmpty { null })
 
         /** Opens the inbox and sends what is due. After a reset, the queued changes are about messages that no longer have those numbers. */
         fun open() {
-            val due = dueOps(account.queue, clock.instant())
             session.open(writable = due.isNotEmpty())
             isReset = account.uidValidity != null && account.uidValidity != session.uidValidity
-            if (!isReset) for (op in due) settled.add(Settled(op, send(op)))
+            if (!isReset) due.mapNotNullTo(settled, ::send)
         }
 
-        private fun send(op: PendingOp): String? {
-            if (op.uidValidity != session.uidValidity) return ""
+        /** Null means that the change stays queued. */
+        private fun send(op: PendingOp): Settled? {
+            if (op.uidValidity != session.uidValidity) return Settled(op, "")
             val refusal = when (op.change) {
                 Change.MARK_READ -> session.setFlag(op.uid, "\\Seen", on = true)
                 Change.MARK_UNREAD -> session.setFlag(op.uid, "\\Seen", on = false)
                 Change.FLAG -> session.setFlag(op.uid, "\\Flagged", on = true)
                 Change.UNFLAG -> session.setFlag(op.uid, "\\Flagged", on = false)
                 Change.ARCHIVE, Change.TRASH -> {
-                    val target = if (op.change == Change.ARCHIVE) targets.archive else targets.trash
-                    if (target == null || !session.canMove) return ""
-                    session.move(op.uid, target)
+                    if (!session.canMove) return Settled(op, "")
+                    // Without a list from the server, a missing target may still turn up.
+                    val target = targetOf(op.change) ?: return if (isListed) Settled(op, "") else null
+                    move(op, target)
                 }
             }
-            return refusal?.let { safeWords(it, account.credentials) }
+            return Settled(op, refusal?.let { safeWords(it, account.credentials) })
+        }
+
+        private fun targetOf(change: Change): String? = if (change == Change.ARCHIVE) targets.archive else targets.trash
+
+        /** A target that is gone may only have another name now. */
+        private fun move(op: PendingOp, target: String): Status? {
+            val refusal = session.move(op.uid, target)
+            if (refusal?.code != ResponseCode.TryCreate || isListed) return refusal
+            lookForTargets()
+            val renamed = targetOf(op.change)
+            return if (renamed == null || renamed == target) refusal else session.move(op.uid, renamed)
         }
 
         fun listing(rows: List<FetchedRow>, isEnd: Boolean): Listing {
@@ -184,9 +219,15 @@ class MailSync(
     }
 }
 
-/** What the server said, or nothing if it repeats the password in any form it was sent in. */
+/** What the server said, or nothing if any piece of the password is in it, in one of the forms it is sent in. */
 private fun safeWords(status: Status, credentials: Credentials): String {
-    val sent = listOf(credentials.address.substringBefore('@'), credentials.address, credentials.loginName).filterNotNull()
-        .map { Base64.getEncoder().encodeToString("\u0000$it\u0000${credentials.password}".toByteArray()) } + credentials.password
-    return if (sent.any { it in status.text }) "" else status.words()
+    val words = status.words()
+    val password = credentials.password
+    val tokens = listOfNotNull(credentials.address.substringBefore('@'), credentials.address, credentials.loginName)
+        .map { Base64.getEncoder().encodeToString("\u0000$it\u0000$password".toByteArray()) }
+    val pieces = (tokens + password + quoted(password).orEmpty()).filter { it.isNotEmpty() }.flatMap { it.windowed(PIECE, partialWindows = false).ifEmpty { listOf(it) } }
+    return if (pieces.any { words.contains(it, ignoreCase = true) }) "" else words
 }
+
+/** Any fewer characters give nothing away, and could be in the server's words by chance. */
+private const val PIECE = 6
