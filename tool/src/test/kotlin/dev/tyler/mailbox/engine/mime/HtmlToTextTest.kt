@@ -124,12 +124,14 @@ class HtmlToTextTest {
         val slow = listOf("<a", "<a \"", "<a \">", "<a '>\">", "&", "&#", "<!--", "<div>", "</p>", "<p>", "<title>", "<![", "< ", "<div></p>", "<b style=\"", "<a \"'", "<a '\"<a ",
             "<b style=\"font-size:${"0".repeat(8_000)}!\">", "<b style=\"font-size:${"0".repeat(8_000)}-\">", "<b style${" ".repeat(8_000)}>",
         ).mapNotNull { bad ->
-            val started = System.nanoTime()
-            text(bad.repeat(96 * 1024 / bad.length))
-            val ms = (System.nanoTime() - started) / 1_000_000
+            val ms = soonest(limit = 500) { text(bad.repeat(96 * 1024 / bad.length)) }
             if (ms > 500) "${bad.take(40)} took $ms ms" else null
         }
         assertEquals(emptyList(), slow, "96 KB of each")
+        // The only ">" is far off and inside a quote, so that each tag in front of it could read all the way there in vain.
+        val far = "<a ".repeat(32 * 1024 - 2) + "\" >"
+        val ms = soonest(limit = 500) { text(far) }
+        assertTrue(ms <= 500, "tags that end far off took $ms ms")
     }
 
     @Test
