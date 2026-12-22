@@ -1,0 +1,62 @@
+package dev.tyler.mailbox.engine.mime
+
+import dev.tyler.mailbox.engine.Limits
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class MessageTextTest {
+
+    private fun choice(isHtml: Boolean = false, charset: String? = "utf-8", encoding: String = "7bit", size: Long = 0, flowed: Boolean = false) =
+        BodyChoice(section = "1", isHtml = isHtml, charset = charset, encoding = encoding, size = size, flowed = flowed, delSp = false)
+
+    private fun of(text: String, choice: BodyChoice = choice()) = text.toByteArray().let { messageText(it, choice) }
+
+    @Test
+    fun everyStepInOrder() {
+        assertEquals("Caf\u00e9 au lait", of("Caf=C3=A9 au=\r\n lait\r\n", choice(encoding = "quoted-printable")).text, "encoding, then characters")
+        assertEquals("one two\nthree", of("one \r\ntwo\r\nthree", choice(flowed = true)).text, "flowed")
+        assertEquals("one \ntwo", of("one \r\ntwo").text, "not flowed")
+        assertEquals("a\u00e9", of("<p>a&eacute;</p>", choice(isHtml = true)).text, "HTML")
+        assertEquals("<p>a</p>", of("<p>a</p>").text, "plain text is not HTML")
+    }
+
+    @Test
+    fun oddCharactersInPlainText() {
+        assertEquals("a\nb\nc", of("a\rb\r\nc\n\n").text, "every kind of line end")
+        assertEquals("a\tb c", of("\u0000a\tb\u001b\u202e c\u0007").text, "control characters go, tabs stay")
+    }
+
+    @Test
+    fun keepsEightThousandCharacters() {
+        val exact = of("x".repeat(Limits.TEXT_CHARS))
+        assertEquals(Limits.TEXT_CHARS, exact.text.length, "exactly the limit")
+        assertFalse(exact.cut, "nothing was left out")
+        val over = of("x".repeat(Limits.TEXT_CHARS + 1))
+        assertEquals(Limits.TEXT_CHARS, over.text.length, "one more")
+        assertTrue(over.cut, "something was")
+        val pair = of("x".repeat(Limits.TEXT_CHARS - 1) + "\ud83d\ude00")
+        assertEquals("x".repeat(Limits.TEXT_CHARS - 1), pair.text, "no half of an emoji")
+        assertTrue(pair.cut, "and it says so")
+    }
+
+    @Test
+    fun knowsWhenTheFetchWasCut() {
+        val full = ByteArray(Limits.PLAIN_FETCH_BYTES) { if (it % 100 == 99) 10 else ' '.code.toByte() }
+        assertTrue(messageText(full, choice(size = 20_000)).cut, "as much as was asked for, of more")
+        assertFalse(messageText(full, choice(size = full.size.toLong())).cut, "all there was")
+        assertFalse(messageText(full.copyOf(500), choice(size = 20_000)).cut, "less than was asked for is all of it, whatever was declared")
+    }
+
+    @Test
+    fun aFetchCutAnywhereNeverShowsABrokenCharacter() {
+        val source = "Caf=C3=A9 =E2=82=AC5 =F0=9F=98=80 =\r\nend".toByteArray()
+        val whole = messageText(source, choice(encoding = "quoted-printable")).text
+        for (n in 0..source.size) {
+            val padded = ByteArray(Limits.PLAIN_FETCH_BYTES - n) { 10 } + source.copyOf(n)
+            val text = messageText(padded, choice(encoding = "quoted-printable", size = 99_999)).text
+            assertTrue(whole.startsWith(text), "cut at $n: $text")
+        }
+    }
+}
