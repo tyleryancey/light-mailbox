@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -26,6 +24,7 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
+import com.thelightphone.sdk.ui.LightGrid
 import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightLazyScrollView
@@ -86,7 +85,10 @@ class InboxScreen(sealedActivity: SealedLightActivity, private val id: Long) : L
             onBack = { goBack() },
             bar = state?.undo?.let { listOf(LightBarButton.Text(it.label, onClick = { viewModel.undo(it.uid) })) },
         ) {
-            if (state != null) LightLazyScrollView(Modifier.fillMaxSize(), uniformItemHeightGridUnits = ROW_HEIGHT) {
+            // The SDK leaves room at the edge only for its scroll bar, which a short list does not have.
+            val room = LightGrid.HEIGHT - TOP_BAR - if (state?.undo != null) BOTTOM_BAR else 0f
+            val margin = if (state != null && (state.rows.size + 1) * ROW_HEIGHT <= room) Modifier.padding(end = 1f.gridUnitsAsDp()) else Modifier
+            if (state != null) LightLazyScrollView(margin.fillMaxSize(), uniformItemHeightGridUnits = ROW_HEIGHT) {
                 items(state.rows, key = { it.uid }) { row -> MessageLine(row) { navigateTo({ MessageScreen(it, id, row.uid) }) } }
                 item { Ending(state.end, state.more, viewModel::loadMore) }
             }
@@ -125,3 +127,7 @@ private fun Ending(end: String, more: LoadMore?, onLoad: () -> Unit) {
 }
 
 private const val ROW_HEIGHT = 4.5f
+
+/** The heights of the SDK's bars, which it keeps to itself. */
+private const val TOP_BAR = 3f
+private const val BOTTOM_BAR = 4f

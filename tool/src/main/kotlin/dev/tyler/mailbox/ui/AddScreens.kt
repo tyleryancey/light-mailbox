@@ -48,11 +48,22 @@ class HowScreen(sealedActivity: SealedLightActivity, private val provider: Provi
     /** Kept while this screen is open, so that a mistyped password does not cost the address too. */
     private var address = account?.address.orEmpty()
 
+    /**
+     * What to open once this screen is back. The SDK's editor gives its result just before it closes, and what it then
+     * closes is the topmost screen: one that was opened from the result itself would be gone at once.
+     */
+    private var next by mutableStateOf<(() -> Unit)?>(null)
+
     @Composable
     override fun Content() {
+        LaunchedEffect(next) {
+            val open = next ?: return@LaunchedEffect
+            next = null
+            open()
+        }
         Frame(
             LightTopBarCenter.Text(if (account == null) "Add ${provider.shownName}" else account.address), onBack = { goBack() },
-            bar = listOf(LightBarButton.Text("TYPE IT", onClick = ::type), LightBarButton.Text("SCAN A CODE", onClick = { refusal = null; navigateTo(::ScanScreen, ::scanned) })),
+            bar = listOf(LightBarButton.Text("TYPE IT", onClick = ::type), LightBarButton.Text("SCAN CODE", onClick = { refusal = null; navigateTo(::ScanScreen, ::scanned) })),
         ) {
             LightScrollView(Modifier.fillMaxSize()) {
                 val gap = Modifier.padding(top = 0.7f.gridUnitsAsDp())
@@ -68,14 +79,14 @@ class HowScreen(sealedActivity: SealedLightActivity, private val provider: Provi
         if (account != null) typePassword() else editText("${provider.shownName} address", address, singleLine = true, autoCapitalize = false, submitLabel = "NEXT") { result ->
             if (result !is LightTextEditResult.Submitted) return@editText
             address = result.text.trim()
-            if (cleanAddress(address) == null) refusal = "That isn’t a mail address." else typePassword()
+            if (cleanAddress(address) == null) refusal = "That isn’t a mail address." else next = ::typePassword
         }
     }
 
     private fun typePassword() = editText("App password", "", password = true, autoCapitalize = false, submitLabel = "SIGN IN") { result ->
         if (result !is LightTextEditResult.Submitted) return@editText
         val password = cleanPassword(result.text)
-        if (password == null) refusal = "That can’t be an app password." else signIn(AccountCode(provider, cleanAddress(address) ?: address, password))
+        if (password == null) refusal = "That can’t be an app password." else next = { signIn(AccountCode(provider, cleanAddress(address) ?: address, password)) }
     }
 
     private fun scanned(text: String) {
@@ -83,7 +94,7 @@ class HowScreen(sealedActivity: SealedLightActivity, private val provider: Provi
         when {
             code == null -> refusal = "That code isn’t from the Mailbox helper."
             account != null && (code.provider != account.provider || !code.address.equals(account.address, ignoreCase = true)) -> refusal = "That code is for another account."
-            else -> signIn(code)
+            else -> next = { signIn(code) }
         }
     }
 
