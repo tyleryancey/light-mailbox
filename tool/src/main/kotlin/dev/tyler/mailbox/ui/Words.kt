@@ -224,7 +224,7 @@ fun fileRow(file: Attached): FileRow {
         FileKind.VIDEO -> "Video"
         FileKind.OTHER -> if (file.type.startsWith("message/")) "Message" else "File"
     }
-    val canOpen = file.kind in OPENED && file.bytes <= Limits.FILE_BYTES
+    val canOpen = file.opens && file.bytes <= Limits.FILE_BYTES
     val about = listOfNotNull(kind.takeIf { file.name.isNotEmpty() }, shownSize(file.bytes)).joinToString(", ")
     return FileRow(file, file.name.ifEmpty { kind }, listOf(about, if (canOpen) "" else AT_A_COMPUTER).filter { it.isNotEmpty() }.joinToString(". "), canOpen)
 }
@@ -251,8 +251,17 @@ fun canRepeat(result: Fetching): Boolean = result == Fetching.NotStored || (resu
 /** [size] was worked out, so it is not believed to the last byte. */
 fun progress(bytes: Long, size: Long): String = "Getting the file\u2026" + if (bytes == 0L || size <= 0) "" else " ${minOf(99, bytes * 100 / size)}%"
 
-/** The kinds this tool can show. The others are named and left to a computer. */
-private val OPENED = setOf(FileKind.TEXT)
+fun clock(millis: Long): String {
+    val seconds = millis / 1_000
+    val minutes = if (seconds < 3_600) "${seconds / 60}" else "${seconds / 3_600}:" + "${seconds / 60 % 60}".padStart(2, '0')
+    return "$minutes:" + "${seconds % 60}".padStart(2, '0')
+}
+
+fun soundPlace(at: Long, of: Long): String = clock(at) + if (of > 0) " of ${clock(of)}" else ""
+
+/** It came, but it is not what it said, or in a form this phone does not know. */
+fun cannotOpen(kind: FileKind): String = (if (kind == FileKind.SOUND) "This sound can\u2019t be played here. " else "This picture can\u2019t be shown here. ") + AT_A_COMPUTER
+
 private const val AT_A_COMPUTER = "Open this at a computer."
 
 // Adding an account

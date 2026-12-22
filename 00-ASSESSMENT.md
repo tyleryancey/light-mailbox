@@ -15,7 +15,7 @@ Email sits next to three watched categories at once.
 |---|---|---|
 | Feed, compulsive re-checking | An inbox is the original thing people re-check. `TOOL_GUIDELINES.md`, Intentionality: no tool should make a user feel the need to check it time and time again, and there are no infinite feeds | Nothing arrives unless Check is pressed. Opening the tool fetches nothing. An account can be checked once in a quarter of an hour. A list opens at 25 rows, grows by 25 on request, and ends in a sentence at 100 |
 | Messaging | Two people communicate through it | It cannot write. It can change only the message on screen: read or unread, a flag, archive, move to Trash |
-| Network content, browser | HTML mail is remote HTML | No WebView. HTML is reduced to plain text on the device. No link opens and nothing a message points to on the web is fetched. An attached text file is fetched from the mail server on a tap and shown as text; other files are only named |
+| Network content, browser | HTML mail is remote HTML | No WebView. HTML is reduced to plain text on the device. No link opens and nothing a message points to on the web is fetched. An attached picture, sound or text file is fetched from the mail server on a tap and opened in the tool; PDF, video and all other files are only named |
 
 Two other guideline headings apply:
 

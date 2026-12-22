@@ -19,26 +19,37 @@ data class Attached(
 
     /** By its type. The name counts only when the type says nothing. */
     val kind: FileKind get() = when {
-        type in PICTURES -> FileKind.PICTURE
+        type.startsWith("image/") -> FileKind.PICTURE
         type.startsWith("audio/") -> FileKind.SOUND
         type in TEXTS -> FileKind.TEXT
         type == "application/pdf" -> FileKind.PDF
         type.startsWith("video/") -> FileKind.VIDEO
-        type in UNTOLD -> ENDINGS[name.substringAfterLast('.', "").lowercase()] ?: FileKind.OTHER
+        type in UNTOLD -> ENDINGS[ending]?.first ?: FileKind.OTHER
         else -> FileKind.OTHER
     }
+
+    /** Whether this phone can show or play it. Each kind was tried on one. */
+    val opens: Boolean get() = isReadableTransfer(encoding) && (type in OPENED || (type in UNTOLD && ENDINGS[ending]?.second == true))
+
+    private val ending: String get() = name.substringAfterLast('.', "").lowercase()
 }
 
-private val PICTURES = setOf("jpeg", "jpg", "pjpeg", "png", "x-png", "gif", "webp", "heic", "heif", "bmp").map { "image/$it" }.toSet()
 private val TEXTS = setOf("text/plain", "text/csv", "text/calendar", "application/ics")
+private val OPENED = TEXTS +
+    setOf("jpeg", "jpg", "pjpeg", "png", "x-png", "gif", "webp", "heic", "heif", "bmp", "x-ms-bmp").map { "image/$it" } +
+    setOf("mp4", "x-m4a", "m4a", "mpeg", "mp3", "wav", "x-wav", "wave", "vnd.wave", "ogg", "opus", "flac", "x-flac", "3gpp", "aac", "x-aac", "aacp", "amr").map { "audio/$it" }
 private val UNTOLD = setOf("application/octet-stream", "binary/octet-stream", "application/binary", "application/x-unknown")
-private val ENDINGS = HashMap<String, FileKind>().apply {
-    fun read(kind: FileKind, vararg endings: String) = endings.forEach { put(it, kind) }
-    read(FileKind.PICTURE, "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")
-    read(FileKind.SOUND, "m4a", "mp3", "aac", "wav", "ogg", "opus", "flac", "amr")
-    read(FileKind.TEXT, "txt", "csv", "ics")
-    read(FileKind.PDF, "pdf")
-    read(FileKind.VIDEO, "mp4", "mov", "m4v")
+
+/** What a name says of a file, and whether such a file opens here. */
+private val ENDINGS = HashMap<String, Pair<FileKind, Boolean>>().apply {
+    fun read(kind: FileKind, opens: Boolean, vararg endings: String) = endings.forEach { put(it, kind to opens) }
+    read(FileKind.PICTURE, true, "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")
+    read(FileKind.PICTURE, false, "svg", "tif", "tiff")
+    read(FileKind.SOUND, true, "m4a", "mp3", "aac", "wav", "ogg", "opus", "flac", "amr", "3gp")
+    read(FileKind.SOUND, false, "aif", "aiff", "caf", "wma", "mid")
+    read(FileKind.TEXT, true, "txt", "csv", "ics")
+    read(FileKind.PDF, false, "pdf")
+    read(FileKind.VIDEO, false, "mp4", "mov", "m4v")
 }
 
 /**

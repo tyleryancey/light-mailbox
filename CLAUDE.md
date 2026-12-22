@@ -11,9 +11,8 @@ milestone plan are the author's working notes and are kept outside this repo.
 
 Keep this section current at every commit, so a fresh session can resume from it.
 
-- **Now:** M8, the list of attached files and their download, on `m8/attachments`. Text files already open. Then M9
-  (pictures and sound), up to Checkpoint 3.
-- **Done:** M0 to M7 and Checkpoint 2. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
+- **Now:** M9, pictures and sound, on `m9/open-files`. Then Checkpoint 3, where the author tries it with real mail.
+- **Done:** M0 to M8 and Checkpoint 2. `engine/` reads and decodes mail, signs in, lists, loads older mail, and sends
   queued changes. `data/` seals app passwords, stores mail in Room, and has the one repository that connects.
   `ui/` has every screen, walked on a Light Phone III with invented mail. The author has then read real mail with it
   there, on Wi-Fi and on mobile data.
@@ -28,6 +27,14 @@ Keep this section current at every commit, so a fresh session can resume from it
   with it. It lies in `filesDir/opened` under a number, never under its own name, and is deleted when its screen closes.
   `dropFiles` clears what is left whenever the first screen is made, because the system can close the tool's window
   without telling its screens.
+- **What opens (tried on the phone, 22 Dec 2026):** pictures through `ImageDecoder`, which stands them upright and shrinks
+  them while reading: JPEG, PNG, GIF (still), WebP, HEIC, BMP. Sound through the SDK's player: AAC in M4A, MP3, WAV, OGG,
+  FLAC, 3GP, and AAC and AMR streams, which cannot jump. Lossless M4A, AIFF and CAF do not play. The list is in
+  `Attached.kt`. A sound pauses when its screen or the tool is left, and when the display goes dark.
+- **What the player does not say (seen on the phone):** a file with no sound it can decode counts its seconds in silence
+  and reports no error, and a file without a table of its places starts over at every jump. `SoundIn.kt` therefore reads
+  the file's own bytes first. A picture can take far more memory while it is read than what is kept of it, so there is a
+  limit of 64 million points, and one is read at a time. `Opened` holds what is open and ignores a late touch.
 - **When the reading changes:** raise `TEXT_READER`, and texts already on the phone are fetched again at the next check.
 - **When a table changes:** raise the version in `MailDatabase` and add its step to `STEPS`. Phones in use hold real
   accounts. Run the step on a phone against a database made with the old tables before it is installed.
@@ -121,7 +128,8 @@ a sign-in is the exception, and ends with its screen.
 - **Inbox:** 25 to 100 rows, then LOAD 25 MORE or one closing sentence. UNDO for eight seconds after an
   archive or a move to Trash.
 - **Message:** subject, sender, time, text with bold and headings, then its files by name, kind and size. Five icons: read, flag, archive, Trash, next.
-- **File:** a text file as text, with its progress and CANCEL while it comes. Any other says to open it at a computer.
+- **File:** its progress and CANCEL while it comes. Then a picture, whole, larger with two fingers or two taps; a sound,
+  with play, pause, its place and 15 seconds back or forward; or a text. Any other says to open it at a computer.
 - **Accounts, Add account:** Gmail or iCloud; type the app password, or scan a code made by
   `tools/account-code.sh`.
 
@@ -149,7 +157,7 @@ mailbox but INBOX.
 - [x] **M6 Device pass.** *G5:* walk, kill and restart, offline, cellular.
 - [x] **Checkpoint 2.** Read real mail on the phone. The author chose another round before any release.
 - [x] **M7 Formatted mail.** *Gate:* templates and invented mail read well on the phone; a version 1 database is upgraded.
-- [ ] **M8 Attachment list and download.** One file at a time, on a tap, up to 10 MB, deleted when it is left.
+- [x] **M8 Attachment list and download.** One file at a time, on a tap, up to 10 MB, deleted when it is left.
 - [ ] **M9 Opening files.** Pictures, sound and text. PDF and video are left out.
 - [ ] **Checkpoint 3. Stop.** The author decides whether and how to submit.
 
